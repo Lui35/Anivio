@@ -58,6 +58,13 @@ actual object ThemeSettingsStorage {
             ?.apply()
     }
 
+    actual fun loadAnimeMode(): Boolean =
+        preferences?.getBoolean(ProfileScopedKey.of("animeMode"), true) ?: true
+
+    actual fun saveAnimeMode(enabled: Boolean) {
+        preferences?.edit()?.putBoolean(ProfileScopedKey.of("animeMode"), enabled)?.apply()
+    }
+
     actual fun loadAmoledEnabled(): Boolean? =
         preferences?.let { prefs ->
             val key = ProfileScopedKey.of(amoledEnabledKey)

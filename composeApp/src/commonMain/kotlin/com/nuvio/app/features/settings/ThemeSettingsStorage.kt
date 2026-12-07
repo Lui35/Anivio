@@ -8,6 +8,8 @@ internal expect object ThemeSettingsStorage {
     fun saveSelectedTheme(themeName: String)
     fun loadCustomThemeColors(profileId: Int = ProfileRepository.activeProfileId): String?
     fun saveCustomThemeColors(colors: String)
+    fun loadAnimeMode(): Boolean
+    fun saveAnimeMode(enabled: Boolean)
     fun loadAmoledEnabled(): Boolean?
     fun saveAmoledEnabled(enabled: Boolean)
     fun loadLiquidGlassNativeTabBarEnabled(): Boolean?

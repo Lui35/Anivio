@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +102,11 @@ internal fun LazyListScope.addonsPageContent(rows: List<AddonListRow>) {
 }
 
 private const val ADDONS_PAGE_HEADER_KEY = "addons-page-header"
+private const val OPEN_SUBTITLES_V3_MANIFEST = "https://opensubtitles-v3.strem.io/manifest.json"
+private const val OPEN_SUBTITLES_PLUS_SETUP = "https://opensubtitles.stremio.homes/"
+private const val SUBSENSE_SETUP = "https://subsense.nepiraw.com/configure"
+private const val OPEN_SUBTITLES_PRO_SETUP = "https://opensubtitlesv3-pro.dexter21767.com/configure/"
+private const val ELFHOSTED_SUBMAKER_SETUP = "https://submaker.elfhosted.com/configure"
 
 @Composable
 private fun AddonsPageHeader(
@@ -114,6 +120,28 @@ private fun AddonsPageHeader(
     var installModalState by remember { mutableStateOf<AddonInstallModalState?>(null) }
     val enterAddonUrlMessage = stringResource(Res.string.addons_error_enter_url)
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
+    val uriHandler = LocalUriHandler.current
+
+    fun installAddon(requestedUrl: String) {
+        if (installModalState == AddonInstallModalState.Checking) return
+        formMessage = null
+        installModalState = AddonInstallModalState.Checking
+        coroutineScope.launch {
+            installModalState = when (val result = AddonRepository.addAddon(requestedUrl)) {
+                is AddAddonResult.Success -> {
+                    if (addonUrl.trim() == requestedUrl) addonUrl = ""
+                    AddonInstallModalState.Success(result.manifest.name)
+                }
+
+                is AddAddonResult.TrackingConsentRequired -> {
+                    AddonRepository.requestTrackingConsent(result.manifest)
+                    null
+                }
+
+                is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
+            }
+        }
+    }
 
     val overview = remember(uiState.addons) { uiState.addons.toOverview() }
 
@@ -140,28 +168,42 @@ private fun AddonsPageHeader(
                     return@AddAddonCard
                 }
 
-                formMessage = null
-                installModalState = AddonInstallModalState.Checking
-                coroutineScope.launch {
-                    val result = AddonRepository.addAddon(requestedUrl)
-                    installModalState = when (result) {
-                        is AddAddonResult.Success -> {
-                            addonUrl = ""
-                            AddonInstallModalState.Success(result.manifest.name)
-                        }
+                installAddon(requestedUrl)
+            },
+        )
 
-                        is AddAddonResult.TrackingConsentRequired -> {
-                            AddonRepository.requestTrackingConsent(result.manifest)
-                            null
-                        }
-
-                        is AddAddonResult.Error -> {
-                            AddonInstallModalState.Error(result.message)
+        if (!usePersonalMediaCopy) {
+            SectionHeader(stringResource(Res.string.subtitle_addon_presets))
+            NuvioSurfaceCard {
+                Text(
+                    text = stringResource(Res.string.subtitle_addon_configure_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val openSubtitles = uiState.addons.firstOrNull { it.manifestUrl == OPEN_SUBTITLES_V3_MANIFEST }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (openSubtitles == null) installAddon(OPEN_SUBTITLES_V3_MANIFEST)
+                            else AddonRepository.setAddonEnabled(OPEN_SUBTITLES_V3_MANIFEST, true)
+                        },
+                        enabled = openSubtitles?.enabled != true && installModalState != AddonInstallModalState.Checking,
+                    ) {
+                        Text("OpenSubtitles v3")
+                    }
+                    mapOf(
+                        "SubSense" to SUBSENSE_SETUP,
+                        "OpenSubtitles v3 Plus" to OPEN_SUBTITLES_PLUS_SETUP,
+                        "OpenSubtitles Pro" to OPEN_SUBTITLES_PRO_SETUP,
+                        "SubMaker (ElfHosted)" to ELFHOSTED_SUBMAKER_SETUP,
+                    ).forEach { (name, url) ->
+                        OutlinedButton(onClick = { runCatching { uriHandler.openUri(url) } }) {
+                            Text(name)
                         }
                     }
                 }
-            },
-        )
+            }
+        }
 
         SectionHeader(stringResource(Res.string.addons_section_installed))
         if (uiState.addons.isEmpty()) {

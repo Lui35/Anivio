@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
@@ -33,6 +34,8 @@ import com.nuvio.app.core.ui.labelRes
 import com.nuvio.app.isIos
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.anime_mode_description
+import nuvio.composeapp.generated.resources.anime_mode_title
 import nuvio.composeapp.generated.resources.cd_selected
 import nuvio.composeapp.generated.resources.settings_appearance_amoled_black
 import nuvio.composeapp.generated.resources.settings_appearance_amoled_description
@@ -75,6 +78,7 @@ internal fun LazyListScope.appearanceSettingsContent(
     item {
         var showLanguageSheet by remember { mutableStateOf(false) }
         var showLanguageRestartDialog by remember { mutableStateOf(false) }
+        val animeMode by ThemeSettingsRepository.animeMode.collectAsStateWithLifecycle()
         val layoutDirection = LocalLayoutDirection.current
         var showAppIconPicker by remember { mutableStateOf(false) }
         SettingsSection(
@@ -88,6 +92,14 @@ internal fun LazyListScope.appearanceSettingsContent(
                     checked = amoledEnabled,
                     isTablet = isTablet,
                     onCheckedChange = onAmoledToggle,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.anime_mode_title),
+                    description = stringResource(Res.string.anime_mode_description),
+                    checked = animeMode,
+                    isTablet = isTablet,
+                    onCheckedChange = ThemeSettingsRepository::setAnimeMode,
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(

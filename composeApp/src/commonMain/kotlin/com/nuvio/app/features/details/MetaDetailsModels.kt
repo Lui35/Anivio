@@ -110,6 +110,7 @@ data class MetaVideo(
     val imdbId: String? = null,
     val imdbSeason: Int? = null,
     val imdbEpisode: Int? = null,
+    val filler: Boolean? = null,
 )
 
 data class MetaDetailsUiState(

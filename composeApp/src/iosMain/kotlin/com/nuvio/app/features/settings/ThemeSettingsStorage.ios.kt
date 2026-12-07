@@ -41,6 +41,16 @@ actual object ThemeSettingsStorage {
         NSUserDefaults.standardUserDefaults.setObject(colors, forKey = ProfileScopedKey.of(customThemeColorsKey))
     }
 
+    actual fun loadAnimeMode(): Boolean {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of("animeMode")
+        return defaults.objectForKey(key) == null || defaults.boolForKey(key)
+    }
+
+    actual fun saveAnimeMode(enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of("animeMode"))
+    }
+
     actual fun loadAmoledEnabled(): Boolean? {
         val defaults = NSUserDefaults.standardUserDefaults
         val key = ProfileScopedKey.of(amoledEnabledKey)

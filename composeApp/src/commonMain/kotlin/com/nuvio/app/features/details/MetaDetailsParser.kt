@@ -260,6 +260,7 @@ internal object MetaDetailsParser {
                     ?.takeIf { IMDB_ID.matches(it) },
                 imdbSeason = video.wholeNumber("imdbSeason"),
                 imdbEpisode = video.wholeNumber("imdbEpisode"),
+                filler = video.boolean("filler") ?: video.boolean("isFiller"),
             )
         }
 

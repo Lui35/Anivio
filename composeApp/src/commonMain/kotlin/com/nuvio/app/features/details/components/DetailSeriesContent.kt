@@ -44,6 +44,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import com.nuvio.app.supportsEpisodeArtworkBlur
+import com.nuvio.app.features.details.AnimeFillerRepository
+import com.nuvio.app.features.details.animeEpisodeNumber
+import com.nuvio.app.features.details.animeEpisodePage
+import com.nuvio.app.features.home.isAnimeContent
+import nuvio.composeapp.generated.resources.anime_episode_filler
+import nuvio.composeapp.generated.resources.anime_episode_in_progress
+import nuvio.composeapp.generated.resources.library_watched_filter_unwatched
+import nuvio.composeapp.generated.resources.library_watched_filter_watched
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -220,6 +231,7 @@ fun DetailSeriesContent(
                     if (episodeCardStyle == MetaEpisodeCardStyle.Horizontal) {
                         EpisodeHorizontalRow(
                             episodes = seasonEpisodes,
+                            isAnime = isAnimeContent(meta.type, meta.id, meta.genres),
                             maxWidthDp = containerWidthDp,
                             horizontalScrollPadding = horizontalScrollPadding,
                             parentMetaId = meta.id,
@@ -701,6 +713,7 @@ private fun SeasonPosterButton(
 @Composable
 private fun EpisodeHorizontalRow(
     episodes: List<MetaVideo>,
+    isAnime: Boolean,
     maxWidthDp: Float,
     horizontalScrollPadding: Dp,
     parentMetaId: String,
@@ -717,6 +730,24 @@ private fun EpisodeHorizontalRow(
 ) {
     val rowMetrics = rememberEpisodeHorizontalCardMetrics(maxWidthDp)
     val listState = rememberLazyListState()
+    var fillerNumbers by remember(parentMetaId) { mutableStateOf(emptySet<Int>()) }
+    LaunchedEffect(parentMetaId, episodes, isAnime) {
+        if (!isAnime) return@LaunchedEffect
+        val numbers = episodes.map { episode ->
+            if (episode.filler == null) episode.animeEpisodeNumber(parentMetaId) else null
+        }
+        val loadedPages = mutableSetOf<Int>()
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                numbers.getOrNull(item.index)?.let(::animeEpisodePage)
+            }.toSet()
+        }.collectLatest { visiblePages ->
+            for (page in visiblePages - loadedPages) {
+                fillerNumbers += AnimeFillerRepository.lookup(parentMetaId, page)
+                loadedPages += page
+            }
+        }
+    }
     var hasPositioned by remember(episodes) { mutableStateOf(false) }
 
     LaunchedEffect(episodes, preferredEpisodeNumber) {
@@ -758,6 +789,8 @@ private fun EpisodeHorizontalRow(
             )
             EpisodeHorizontalCard(
                 video = episode,
+                showWatchStatus = isAnime,
+                isFiller = episode.filler ?: (episode.animeEpisodeNumber(parentMetaId)?.let(fillerNumbers::contains) == true),
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -782,6 +815,8 @@ private fun EpisodeHorizontalRow(
 @Composable
 private fun EpisodeHorizontalCard(
     video: MetaVideo,
+    showWatchStatus: Boolean,
+    isFiller: Boolean,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -801,6 +836,7 @@ private fun EpisodeHorizontalCard(
     val runtimeLabel = remember(video.runtime) { video.runtime?.takeIf { it > 0 }?.let(::formatEpisodeRuntime) }
     val imageUrl = video.thumbnail ?: fallbackImage
     val visibleProgressEntry = progressEntry?.takeIf { it.durationMs > 0L && !it.isCompleted }
+    val shouldBlurArtwork = blurUnwatchedEpisodes && !isWatched
     val progressBarHeight = 4.dp
     val progressBarContentSpacing = 6.dp
     val progressBarBottomSpacing = 8.dp
@@ -823,12 +859,11 @@ private fun EpisodeHorizontalCard(
             .posterCardClickable(
                 onClick = onClick,
                 onLongClick = onLongPress,
-                zoomImageUrl = imageUrl,
+                zoomImageUrl = imageUrl.takeUnless { shouldBlurArtwork },
                 zoomCornerRadius = metrics.cornerRadius,
             ),
     ) {
-        val shouldBlurArtwork = blurUnwatchedEpisodes && !isWatched
-        if (imageUrl != null) {
+        if (imageUrl != null && (!shouldBlurArtwork || supportsEpisodeArtworkBlur)) {
             AsyncImage(
                 model = imageUrl,
                 contentDescription = video.title,
@@ -881,7 +916,17 @@ private fun EpisodeHorizontalCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             EpisodeCodeBadge(
-                text = video.episodeBadge(),
+                text = buildList {
+                    add(video.episodeBadge())
+                    if (isFiller) add(stringResource(Res.string.anime_episode_filler))
+                    if (showWatchStatus) {
+                        add(stringResource(when {
+                            isWatched -> Res.string.library_watched_filter_watched
+                            visibleProgressEntry != null -> Res.string.anime_episode_in_progress
+                            else -> Res.string.library_watched_filter_unwatched
+                        }))
+                    }
+                }.joinToString(" · "),
                 textSize = metrics.badgeTextSize,
                 radius = metrics.badgeRadius,
                 horizontalPadding = metrics.badgeHorizontalPadding,
@@ -1222,7 +1267,7 @@ private fun EpisodeListCard(
             ) {
                 val imageUrl = video.thumbnail ?: fallbackImage
                 val shouldBlurArtwork = blurUnwatchedEpisodes && !isWatched
-                if (imageUrl != null) {
+                if (imageUrl != null && (!shouldBlurArtwork || supportsEpisodeArtworkBlur)) {
                     AsyncImage(
                         model = imageUrl,
                         contentDescription = video.title,

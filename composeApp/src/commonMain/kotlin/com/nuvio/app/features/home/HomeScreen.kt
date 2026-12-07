@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -41,6 +42,14 @@ import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.enabledAddons
+import com.nuvio.app.features.addons.AddAddonResult
+import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.features.settings.ThemeSettingsRepository
+import nuvio.composeapp.generated.resources.anime_catalog_add
+import nuvio.composeapp.generated.resources.anime_catalog_empty_message
+import nuvio.composeapp.generated.resources.anime_catalog_empty_title
+import nuvio.composeapp.generated.resources.anime_catalog_enable
+import nuvio.composeapp.generated.resources.anime_catalog_installing
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.addons.firstEnabledManifestError
 import com.nuvio.app.features.calendar.CalendarRepository
@@ -151,8 +160,26 @@ fun HomeScreen(
     val addonSignals by AddonRepository.uiState.collectMappedAsState { state ->
         state.addons.enabledAddons().toHomeAddonSignals()
     }
-    val homeUiState by HomeRepository.uiState.collectAsStateWithLifecycle()
+    val animeMode by ThemeSettingsRepository.animeMode.collectAsStateWithLifecycle()
+    val fullHomeState by HomeRepository.uiState.collectAsStateWithLifecycle()
+    val homeUiState = remember(fullHomeState, animeMode) {
+        if (!animeMode) fullHomeState else {
+            val sections = fullHomeState.sections.mapNotNull(HomeCatalogSection::animePreview)
+            fullHomeState.copy(
+                sections = sections,
+                heroItems = fullHomeState.heroItems.filter(MetaPreview::isAnime).ifEmpty {
+                    sections.flatMap { it.items }.distinctBy(MetaPreview::stableKey).take(8)
+                },
+            )
+        }
+    }
     HomeHeroMetaLoadEffect(homeUiState.heroItems)
+    val animeCatalogEnabled by AddonRepository.uiState.collectMappedAsState { state ->
+        state.addons.firstOrNull { it.manifestUrl == ANIME_KITSU_MANIFEST }?.enabled
+    }
+    var installingAnimeCatalog by remember { mutableStateOf(false) }
+    var animeCatalogError by remember { mutableStateOf<String?>(null) }
+    val animeCatalogScope = rememberCoroutineScope()
     val homeSettingsUiState by remember {
         HomeCatalogSettingsRepository.snapshot()
         HomeCatalogSettingsRepository.uiState
@@ -580,8 +607,10 @@ fun HomeScreen(
         activeProfileId, allContinueWatchingItems, shuffleCandidates,
         watchProgressUiState.entries, watchedUiState.watchedKeys, visibleContinueWatchingEntries,
     )
-    val shuffledContinueWatchingItems = remember(rawShuffledContinueWatchingItems, cwPosterPattern) {
-        rawShuffledContinueWatchingItems.withCustomPosterUrls(cwPosterPattern)
+    val shuffledContinueWatchingItems = remember(rawShuffledContinueWatchingItems, cwPosterPattern, animeMode) {
+        rawShuffledContinueWatchingItems
+            .filter { !animeMode || isAnimeContent(it.parentMetaType, it.parentMetaId) }
+            .withCustomPosterUrls(cwPosterPattern)
     }
     val (continueWatchingItems, upcomingItems) = remember(
         shuffledContinueWatchingItems,
@@ -972,7 +1001,7 @@ fun HomeScreen(
         heroEnabled = homeSettingsUiState.heroEnabled,
         hasHeroItems = homeUiState.heroItems.isNotEmpty(),
         isResolvingHeroSources = isResolvingHeroSources,
-        hasRenderableHomeRows = hasRenderableHomeRows,
+        hasRenderableHomeRows = hasRenderableHomeRows && !animeMode,
     )
     MaintainHomeScrollPosition(
         listState = homeListState,
@@ -1095,6 +1124,70 @@ fun HomeScreen(
                     ) {
                         HomeSkeletonRow(
                             horizontalPadding = homeSectionPadding,
+                        )
+                    }
+                }
+
+                animeMode && homeUiState.sections.isEmpty() && !hasRenderableCollectionRows -> {
+                    homeContinueWatchingSections(
+                        preferences = continueWatchingPreferences,
+                        continueWatchingItems = continueWatchingItems,
+                        upcomingItems = upcomingItems,
+                        dataSourceKey = effectiveWatchProgressSource,
+                        sectionPadding = homeSectionPadding,
+                        layout = continueWatchingLayout,
+                        continueWatchingListState = continueWatchingListState,
+                        upcomingListState = upcomingListState,
+                        onItemClick = onContinueWatchingClick,
+                        onItemLongPress = onContinueWatchingLongPress,
+                        disintegrationRequest = continueWatchingDisintegrationRequest,
+                    )
+                    item(key = "anime_catalog_empty") {
+                        val canInstall = !AppFeaturePolicy.personalMediaAddonCopyEnabled && animeCatalogEnabled != true
+                        val retry = !canInstall && !homeUiState.errorMessage.isNullOrBlank()
+                        HomeEmptyStateCard(
+                            modifier = Modifier.padding(horizontal = homeSectionPadding),
+                            title = stringResource(Res.string.anime_catalog_empty_title),
+                            message = if (installingAnimeCatalog) {
+                                stringResource(Res.string.anime_catalog_installing)
+                            } else {
+                                animeCatalogError ?: homeUiState.errorMessage
+                                    ?: stringResource(Res.string.anime_catalog_empty_message)
+                            },
+                            actionLabel = when {
+                                installingAnimeCatalog -> null
+                                canInstall && animeCatalogEnabled == false -> stringResource(Res.string.anime_catalog_enable)
+                                canInstall -> stringResource(Res.string.anime_catalog_add)
+                                retry -> stringResource(Res.string.action_retry)
+                                else -> null
+                            },
+                            onActionClick = when {
+                                canInstall && animeCatalogEnabled == false -> {
+                                    { AddonRepository.setAddonEnabled(ANIME_KITSU_MANIFEST, true) }
+                                }
+                                canInstall && !installingAnimeCatalog -> {
+                                    {
+                                        installingAnimeCatalog = true
+                                        animeCatalogError = null
+                                        animeCatalogScope.launch {
+                                            try {
+                                                val result = AddonRepository.addAddon(ANIME_KITSU_MANIFEST)
+                                                animeCatalogError = (result as? AddAddonResult.Error)?.message
+                                            } finally {
+                                                installingAnimeCatalog = false
+                                            }
+                                        }
+                                    }
+                                }
+                                retry -> {
+                                    {
+                                        NetworkStatusRepository.requestRefresh(force = true)
+                                        AddonRepository.refreshAll()
+                                        HomeRepository.refresh(AddonRepository.uiState.value.addons.enabledAddons(), force = true)
+                                    }
+                                }
+                                else -> null
+                            },
                         )
                     }
                 }

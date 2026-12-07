@@ -1,7 +1,7 @@
 package com.nuvio.app.features.library
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -16,9 +16,9 @@ import com.nuvio.app.features.tracking.TrackingProviderId
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.providerId
+import nuvio.composeapp.generated.resources.library_manage_lists
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.library_create_list
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -32,22 +32,22 @@ internal fun LibraryListManagementButton() {
     val scope = rememberCoroutineScope()
     LaunchedEffect(context) { controller.reconcileContext() }
     if (context == null) return
-    val provider = context.source.providerId?.let(TrackingProviderRegistry::libraryProvider) ?: return
-    val manager = provider.listManager ?: return
-    IconButton(onClick = controller::create) {
+    val provider = context.source.providerId?.let(TrackingProviderRegistry::libraryProvider)
+    val capabilities = provider?.listManager?.capabilities ?: localListCapabilities
+    IconButton(onClick = controller::open) {
         Icon(
-            imageVector = Icons.Rounded.Add,
-            contentDescription = stringResource(Res.string.library_create_list),
+            imageVector = Icons.AutoMirrored.Rounded.ListAlt,
+            contentDescription = stringResource(Res.string.library_manage_lists),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     state?.let { dialog ->
         LibraryListManagementDialog(
             state = dialog,
-            errorMessage = dialog.error?.takeIf { provider.providerId == TrackingProviderId.MDBLIST }
+            errorMessage = dialog.error?.takeIf { provider?.providerId == TrackingProviderId.MDBLIST }
                 ?.let { stringResource(it.mdbListMessageResource()) },
-            tabs = provider.snapshot().tabs,
-            capabilities = manager.capabilities,
+            tabs = provider?.snapshot()?.tabs ?: library.localListTabs,
+            capabilities = capabilities,
             onCreate = controller::create,
             onEdit = controller::edit,
             onDelete = controller::requestDelete,

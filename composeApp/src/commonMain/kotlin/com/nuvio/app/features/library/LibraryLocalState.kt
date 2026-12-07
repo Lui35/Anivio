@@ -19,6 +19,7 @@ internal data class LibraryLocalSnapshot(
     val hasLoaded: Boolean,
     val isLoading: Boolean,
     val items: List<LibraryItem>,
+    val customLists: List<LocalLibraryList>,
     val deltaCursorEventId: Long,
     val deltaInitialized: Boolean,
     val pendingUpsertKeys: List<LibrarySyncKey>,
@@ -68,6 +69,7 @@ internal class LibraryLocalState {
     private var revision = 0L
     private var contentRevision = 0L
     private var isLoading = false
+    private var customLists = emptyList<LocalLibraryList>()
     private var itemsById: MutableMap<String, LibraryItem> = mutableMapOf()
     private var deltaCursorEventId = 0L
     private var deltaInitialized = false
@@ -136,6 +138,7 @@ internal class LibraryLocalState {
         hasLoaded = false
         isLoading = true
         itemsById = mutableMapOf()
+        customLists = emptyList()
         deltaCursorEventId = 0L
         deltaInitialized = false
         pendingUpsertKeysByKey = mutableMapOf()
@@ -154,10 +157,12 @@ internal class LibraryLocalState {
         deltaInitialized: Boolean = false,
         pendingUpsertKeys: Collection<LibrarySyncKey> = emptyList(),
         pendingDeleteKeys: Collection<LibrarySyncKey> = emptyList(),
+        customLists: List<LocalLibraryList> = emptyList(),
     ): LibraryLocalSnapshot? = synchronized(lock) {
         if (activeProfileId != token.profileId || !isCurrentLocked(token)) {
             return@synchronized null
         }
+        this.customLists = customLists
         itemsById = items.associateByTo(mutableMapOf()) { libraryItemKey(it.id, it.type) }
         this.deltaCursorEventId = deltaCursorEventId.coerceAtLeast(0L)
         this.deltaInitialized = deltaInitialized
@@ -185,6 +190,7 @@ internal class LibraryLocalState {
         hasLoaded = false
         isLoading = false
         itemsById = mutableMapOf()
+        customLists = emptyList()
         deltaCursorEventId = 0L
         deltaInitialized = false
         pendingUpsertKeysByKey = mutableMapOf()
@@ -319,6 +325,19 @@ internal class LibraryLocalState {
         )
     }
 
+    fun updateLists(
+        token: LibraryProfileToken,
+        transform: (List<LocalLibraryList>) -> List<LocalLibraryList>,
+    ): LibraryLocalSnapshot? = synchronized(lock) {
+        if (!hasLoaded || !isCurrentLocked(token)) return@synchronized null
+        val updated = transform(customLists)
+        if (updated != customLists) {
+            customLists = updated
+            revision += 1L
+        }
+        snapshotLocked()
+    }
+
     fun contains(id: String, type: String): Boolean = synchronized(lock) {
         itemsById.containsKey(libraryItemKey(id, type))
     }
@@ -375,6 +394,7 @@ internal class LibraryLocalState {
             hasLoaded = hasLoaded,
             isLoading = isLoading,
             items = itemsById.values.toList(),
+            customLists = customLists,
             deltaCursorEventId = deltaCursorEventId,
             deltaInitialized = deltaInitialized,
             pendingUpsertKeys = pendingUpsertKeysByKey.values.toList(),

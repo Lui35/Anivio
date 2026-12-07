@@ -127,6 +127,9 @@ import com.nuvio.app.features.details.components.TabletDetailBackdrop
 import com.nuvio.app.features.details.components.TabletDetailHero
 import com.nuvio.app.features.details.components.TrailerPlayerPopup
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.supportsEpisodeArtworkBlur
+import com.nuvio.app.features.home.isAnimeContent
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.PendingTrackingMembershipRemoval
@@ -212,10 +215,20 @@ fun MetaDetailsScreen(
     val uiState by MetaDetailsRepository.uiState.collectAsStateWithLifecycle()
     val displayedMeta = uiState.meta?.takeIf { it.type == type && it.id == id }
         ?: MetaDetailsRepository.peek(type, id)
-    val metaScreenSettingsUiState by remember {
+    val storedMetaSettings by remember {
         MetaScreenSettingsRepository.ensureLoaded()
         MetaScreenSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
+    val animeMode by ThemeSettingsRepository.animeMode.collectAsStateWithLifecycle()
+    val useAnimeDetails = animeMode && isAnimeContent(type, id, displayedMeta?.genres.orEmpty())
+    val metaScreenSettingsUiState = if (useAnimeDetails) {
+        storedMetaSettings.copy(
+            episodeCardStyle = MetaEpisodeCardStyle.Horizontal,
+            blurUnwatchedEpisodes = true,
+        )
+    } else {
+        storedMetaSettings
+    }
     val mdbListSettings by remember {
         MdbListSettingsRepository.ensureLoaded()
         MdbListSettingsRepository.uiState
@@ -1205,7 +1218,7 @@ fun MetaDetailsScreen(
                                                             onPlayLongClick = if (showManualPlayOption) onPrimaryPlayLongClick else null,
                                                             onShuffleClick = onShuffleClick,
                                                             onWatchedClick = toggleWatched,
-                                                            onSaveClick = toggleSaved,
+                                                            onSaveClick = if (libraryUiState.localListTabs.isEmpty()) toggleSaved else openLibraryListPicker,
                                                             onSaveLongClick = openLibraryListPicker,
                                                         )
                                                     }
@@ -1258,7 +1271,7 @@ fun MetaDetailsScreen(
                                         onShuffleClick = onShuffleClick,
                                         shuffleEnabled = shuffleSettings.enabled,
                                         onPrimaryPlayLongClick = onPrimaryPlayLongClick,
-                                        onSaveClick = toggleSaved,
+                                        onSaveClick = if (libraryUiState.localListTabs.isEmpty()) toggleSaved else openLibraryListPicker,
                                         onSaveLongClick = openLibraryListPicker,
                                         onWatchedClick = toggleWatched,
                                         showManualPlayOption = showManualPlayOption,
@@ -1713,12 +1726,14 @@ fun MetaDetailsScreen(
             val episodeRating = remember(meta, selectedEpisode) {
                 TrackingRatings.current(meta.ratingReference(selectedEpisode))
             }
+            val blurArtwork = metaScreenSettingsUiState.blurUnwatchedEpisodes && !isSelectedEpisodeWatched
             NuvioPosterZoomActionOverlay(
-                imageUrl = zoomAnchor.imageUrl ?: selectedEpisode.thumbnail ?: meta.background ?: meta.poster,
+                imageUrl = (zoomAnchor.imageUrl ?: selectedEpisode.thumbnail ?: meta.background ?: meta.poster)
+                    .takeUnless { blurArtwork && !supportsEpisodeArtworkBlur },
                 title = selectedEpisode.title,
                 subtitle = localizedSeasonEpisodeCode(selectedEpisode.season, selectedEpisode.episode) ?: seasonLabel,
                 isWatched = isSelectedEpisodeWatched,
-                blurred = metaScreenSettingsUiState.blurUnwatchedEpisodes && !isSelectedEpisodeWatched,
+                blurred = blurArtwork,
                 depthSurface = NuvioCardDepthSurface.EpisodeCards,
                 anchor = zoomAnchor,
                 actions = buildList {

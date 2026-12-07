@@ -207,16 +207,18 @@ internal fun buildLibraryVerticalProjection(
     watchedFilter: LibraryWatchedFilter = LibraryWatchedFilter.ALL,
     isWatched: (LibraryItem) -> Boolean = { false },
 ): LibraryVerticalProjection {
-    val availableSections = if (sourceMode.isRemoteTrackingSource) sections else emptyList()
-    val selectedSection = if (sourceMode.isRemoteTrackingSource) {
-        sections.firstOrNull { it.type == selectedSectionKey } ?: sections.firstOrNull()
-    } else {
-        null
+    val customSections = sections.filter { it.type.startsWith(LOCAL_LIST_PREFIX) }
+    val availableSections = when {
+        sourceMode.isRemoteTrackingSource -> sections
+        customSections.isNotEmpty() -> listOf(LibrarySection(LOCAL_LIBRARY_LIST_KEY, "", emptyList())) + customSections
+        else -> emptyList()
     }
-    val baseEntries = if (selectedSection != null) {
+    val selectedSection = availableSections.firstOrNull { it.type == selectedSectionKey }
+        ?: availableSections.firstOrNull()
+    val baseEntries = if (selectedSection != null && selectedSection.type != LOCAL_LIBRARY_LIST_KEY) {
         selectedSection.items.map { item -> LibraryVerticalEntry(item, selectedSection) }
     } else {
-        sections.flatMap { section ->
+        sections.sortedBy { it.type.startsWith(LOCAL_LIST_PREFIX) }.flatMap { section ->
             section.items.map { item -> LibraryVerticalEntry(item, section) }
         }
     }

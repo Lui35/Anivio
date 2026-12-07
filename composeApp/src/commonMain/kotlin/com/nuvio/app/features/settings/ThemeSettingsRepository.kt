@@ -29,6 +29,9 @@ object ThemeSettingsRepository {
     private val _customThemeColors = MutableStateFlow(CustomThemeColors.solid(CustomThemeColors.Default.second))
     val customThemeColors: StateFlow<CustomThemeColors> = _customThemeColors.asStateFlow()
 
+    private val _animeMode = MutableStateFlow(true)
+    val animeMode: StateFlow<Boolean> = _animeMode.asStateFlow()
+
     private val _amoledEnabled = MutableStateFlow(false)
     val amoledEnabled: StateFlow<Boolean> = _amoledEnabled.asStateFlow()
 
@@ -63,6 +66,7 @@ object ThemeSettingsRepository {
         _selectedTheme.value = AppTheme.WHITE
         _customThemePreference.value = CustomThemeColors.Default
         _customThemeColors.value = CustomThemeColors.solid(CustomThemeColors.Default.second)
+        _animeMode.value = true
         _amoledEnabled.value = false
         _liquidGlassNativeTabBarEnabled.value = false
         NativeTabBridge.publishAccentColor(ThemeColors.White.nativeAccentHex)
@@ -82,6 +86,7 @@ object ThemeSettingsRepository {
     private fun loadFromDisk() {
         hasLoaded = true
         applyProfileTheme(ProfileRepository.activeProfileId)
+        _animeMode.value = ThemeSettingsStorage.loadAnimeMode()
         _amoledEnabled.value = ThemeSettingsStorage.loadAmoledEnabled() ?: false
         val liquidGlassEnabled = ThemeSettingsStorage.loadLiquidGlassNativeTabBarEnabled() ?: false
         _liquidGlassNativeTabBarEnabled.value = liquidGlassEnabled
@@ -112,6 +117,12 @@ object ThemeSettingsRepository {
         _customThemePreference.value = selectedColors
         _selectedThemePreference.value = AppTheme.CUSTOM
         applyEffectiveTheme()
+    }
+
+    fun setAnimeMode(enabled: Boolean) {
+        ensureLoaded()
+        ThemeSettingsStorage.saveAnimeMode(enabled)
+        _animeMode.value = enabled
     }
 
     fun setAmoled(enabled: Boolean) {

@@ -131,6 +131,25 @@ class LibraryDeltaStateTest {
         assertEquals(listOf("item"), snapshot.pendingDeleteKeys.map { it.contentId })
     }
 
+    @Test
+    fun `local custom lists survive reload without changing synced membership`() {
+        val state = loadedState(emptyList())
+        val token = state.snapshot().token
+        val item = libraryItem("anime").copy(type = "anime")
+        val list = LocalLibraryList("local-list:1", "Watch later").withMembership(item, true)
+        val snapshot = assertNotNull(state.updateLists(token) { it + list })
+        val reloaded = LibraryStoragePayloadCodec.decode(LibraryStoragePayloadCodec.encode(snapshot))
+
+        assertEquals(listOf(list), reloaded.customLists)
+        assertTrue(reloaded.items.isEmpty())
+        assertTrue(reloaded.pendingUpsertKeys.isEmpty())
+        assertEquals(emptyList(), LibraryStoragePayloadCodec.decode("{}").customLists)
+
+        state.beginProfileLoad(profileId = 2)
+        assertEquals(null, state.updateLists(token) { it + list })
+        assertTrue(state.snapshot().customLists.isEmpty())
+    }
+
     private fun loadedState(items: List<LibraryItem>): LibraryLocalState {
         val state = LibraryLocalState()
         val token = state.beginProfileLoad(profileId = 1).snapshot.token

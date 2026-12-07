@@ -4,6 +4,7 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.tracking.TrackingAttributedItem
+import com.nuvio.app.features.tracking.TrackingLibraryTab
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -63,6 +64,7 @@ data class LibraryUiState(
     val isLoaded: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val localListTabs: List<TrackingLibraryTab> = emptyList(),
 )
 
 fun MetaDetails.toLibraryItem(savedAtEpochMs: Long): LibraryItem =

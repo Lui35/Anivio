@@ -27,6 +27,7 @@ import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.PosterGridRow
 import com.nuvio.app.features.home.components.PosterGridSkeletonRow
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.library_all_lists
 import nuvio.composeapp.generated.resources.library_filter_all_types
 import nuvio.composeapp.generated.resources.library_filter_genre
 import nuvio.composeapp.generated.resources.library_filter_list
@@ -74,15 +75,16 @@ internal fun LibrarySavedControls(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (layoutMode == LibraryLayoutMode.VERTICAL && sourceMode.isRemoteTrackingSource) {
+            if (layoutMode == LibraryLayoutMode.VERTICAL && verticalProjection.availableSections.isNotEmpty()) {
+                val allLists = stringResource(Res.string.library_all_lists)
                 val selectedSection = verticalProjection.availableSections
                     .firstOrNull { section -> section.type == verticalProjection.selectedSectionKey }
                 NuvioDropdownChip(
                     title = stringResource(Res.string.library_filter_list),
-                    label = selectedSection?.let { section -> localizedLibrarySectionTitle(section.type, section.displayTitle) }.orEmpty(),
+                    label = selectedSection?.let { section -> localizedLibrarySectionTitle(section.type, section.displayTitle.ifBlank { allLists }) }.orEmpty(),
                     selectedKey = verticalProjection.selectedSectionKey,
                     options = verticalProjection.availableSections.map { section ->
-                        NuvioDropdownOption(key = section.type, label = localizedLibrarySectionTitle(section.type, section.displayTitle))
+                        NuvioDropdownOption(key = section.type, label = localizedLibrarySectionTitle(section.type, section.displayTitle.ifBlank { allLists }))
                     },
                     enabled = verticalProjection.availableSections.size > 1,
                     onSelected = { option -> onSectionSelected(option.key) },

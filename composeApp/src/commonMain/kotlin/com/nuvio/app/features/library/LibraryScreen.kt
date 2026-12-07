@@ -1270,6 +1270,14 @@ private fun LazyListScope.librarySections(
         items = displaySections,
         key = { section -> "library-horizontal:${section.type}" },
     ) { section ->
+        if (section.previewEntries.isEmpty() && section.type.startsWith(LOCAL_LIST_PREFIX)) {
+            HomeEmptyStateCard(
+                title = section.displayTitle,
+                message = stringResource(Res.string.library_custom_list_empty),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            return@items
+        }
         NuvioShelfSection(
             title = localizedLibrarySectionTitle(section.type, section.displayTitle),
             entries = section.previewEntries,

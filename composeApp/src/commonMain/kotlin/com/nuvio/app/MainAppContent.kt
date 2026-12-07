@@ -117,6 +117,7 @@ import com.nuvio.app.features.home.opensDetails
 import com.nuvio.app.features.home.components.shouldBlurContinueWatchingArtwork
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.LOCAL_LIST_PREFIX
 import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.rememberLibrarySectionTitleResolver
 import com.nuvio.app.features.library.LibrarySortOption
@@ -1756,7 +1757,8 @@ internal fun MainAppContent(
             selectedPosterActionTarget?.let { posterActionTarget ->
                 key(posterActionTarget) {
                     val preview = posterActionTarget.preview
-                    val isSaved = LibraryRepository.isSaved(preview.id, preview.type)
+                    val isCustomList = posterActionTarget.libraryListKey?.startsWith(LOCAL_LIST_PREFIX) == true
+                    val isSaved = isCustomList || LibraryRepository.isSaved(preview.id, preview.type)
                     val isWatched = WatchingState.isPosterWatched(
                         watchedKeys = watchedUiState.watchedKeys,
                         item = preview,
@@ -1795,7 +1797,7 @@ internal fun MainAppContent(
                                     if (posterActionTarget.libraryItem != null) {
                                         val animationKey = posterActionTarget.libraryListKey
                                             ?.let { listKey -> librarySectionItemKey(listKey, libraryItem) }
-                                        if (isRemoteLibrarySource) {
+                                        if (isRemoteLibrarySource || isCustomList) {
                                             coroutineScope.launch {
                                                 val listKey = posterActionTarget.libraryListKey
                                                 val removeMembership: suspend (Set<TrackingProviderId>) ->

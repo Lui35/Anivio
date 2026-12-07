@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 @Serializable
 internal data class StoredLibraryPayload(
     val items: List<LibraryItem> = emptyList(),
+    val customLists: List<LocalLibraryList> = emptyList(),
     val deltaCursorEventId: Long = 0L,
     val deltaInitialized: Boolean = false,
     val pendingUpsertKeys: List<LibrarySyncKey> = emptyList(),
@@ -30,6 +31,7 @@ internal object LibraryStoragePayloadCodec {
         json.encodeToString(
             StoredLibraryPayload(
                 items = snapshot.items.sortedByDescending(LibraryItem::savedAtEpochMs),
+                customLists = snapshot.customLists,
                 deltaCursorEventId = snapshot.deltaCursorEventId,
                 deltaInitialized = snapshot.deltaInitialized,
                 pendingUpsertKeys = snapshot.pendingUpsertKeys,

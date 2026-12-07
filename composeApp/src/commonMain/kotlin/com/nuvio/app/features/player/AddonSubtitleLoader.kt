@@ -6,7 +6,10 @@ import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.encodeAddonPathSegment
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.home.isAnimeContent
 import com.nuvio.app.features.servers.ServerItemRef
+import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -94,18 +97,47 @@ internal fun addonSubtitleRequests(
 ): List<SubtitleAddonRequest> {
     if (ServerItemRef.isServerId(videoId)) return emptyList()
     val requestType = canonicalSubtitleType(type)
+    val candidates = animeSubtitleCandidates(requestType, videoId)
     return AddonRepository.uiState.value.addons.enabledAddons().mapNotNull { addon ->
         val manifest = addon.manifest ?: return@mapNotNull null
-        if (manifest.resources.none { resource ->
+        val (matchedType, matchedId) = candidates.firstOrNull { (candidateType, candidateId) ->
+            manifest.resources.any { resource ->
                 (resource.name.equals("subtitles", true) || resource.name.equals("subtitle", true)) &&
-                    resource.supportsSubtitleType(requestType, videoId)
-            }) return@mapNotNull null
+                    resource.supportsSubtitleType(candidateType, candidateId)
+            }
+        } ?: return@mapNotNull null
         SubtitleAddonRequest(
-            url = buildSubtitleRequestUrl(manifest.transportUrl, requestType, videoId, extras),
+            url = buildSubtitleRequestUrl(manifest.transportUrl, matchedType, matchedId, extras),
             addonId = manifest.id,
             addonName = addon.displayTitle,
         )
     }
+}
+
+private fun animeSubtitleCandidates(type: String, videoId: String): List<Pair<String, String>> {
+    val native = type to videoId
+    val parts = videoId.split(':', limit = 5)
+    if (parts.size !in 3..4 || !isAnimeContent(type, videoId) || parts[1].toIntOrNull() == null) {
+        return listOf(native)
+    }
+    val parentId = "${parts[0]}:${parts[1]}"
+    val meta = MetaDetailsRepository.peek(type, parentId)
+        ?: MetaDetailsRepository.peek("anime", parentId)
+        ?: return listOf(native)
+    val episode = meta.videos.firstOrNull {
+        it.id == videoId || buildPlaybackVideoId(parentId, it.season, it.episode, it.id) == videoId
+    } ?: return listOf(native)
+
+    return buildList {
+        add(type to episode.id)
+        add("series" to episode.id)
+        val imdbId = episode.imdbId ?: meta.imdbId
+        val season = episode.imdbSeason
+        val number = episode.imdbEpisode
+        if (imdbId?.startsWith("tt") == true && season != null && number != null) {
+            add("series" to "$imdbId:$season:$number")
+        }
+    }.distinct()
 }
 
 internal suspend fun loadAddonSubtitles(
