@@ -1,29 +1,18 @@
-<div align="center">
+# Anivio
 
-  <img src="https://nuvio.tv/assets/nuvio-app-logo-wordmark.webp" alt="Nuvio" width="320" />
+An anime-focused mobile media player based on [Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile).
 
-  <p>
-    A free, open-source media app for your phone, your desktop, and the TV you already own.
-    <br />
-    Bring your own sources. Nuvio turns them into a library with artwork, ratings, subtitles, and your place saved on every screen.
-  </p>
+## Install on iPhone or iPad
 
-  [Website](https://nuvio.tv) · [GitHub releases](https://github.com/NuvioMedia/NuvioMobile/releases/latest) · [Support Nuvio](https://nuvio.tv/support)
-
-</div>
-
-## Get Nuvio Mobile
-
-- [Android on Google Play](https://play.google.com/store/apps/details?id=com.nuvio.app)
-- [Android APK](https://github.com/NuvioMedia/NuvioMobile/releases/latest)
-- iOS via AltStore or SideStore: add [this source URL](https://raw.githubusercontent.com/NuvioMedia/NuvioMobile/cmp-rewrite/store.json) in the app's Sources section, then install Nuvio.
-- iOS beta builds: add [the beta source URL](https://raw.githubusercontent.com/NuvioMedia/NuvioMobile/cmp-rewrite/store-beta.json) instead to get pre-releases as well.
+- Download the unsigned IPA from [GitHub Releases](https://github.com/Lui35/Anivio/releases/latest).
+- In LiveContainer, open **Sources** and tap **+**. Paste the [Anivio source URL](https://raw.githubusercontent.com/Lui35/Anivio/codex/anivio/store.json) and select **Install** on Anivio.
+- The same source URL works in AltStore and SideStore.
 
 ## Build from source
 
 ```bash
-git clone https://github.com/NuvioMedia/NuvioMobile.git
-cd NuvioMobile
+git clone https://github.com/Lui35/Anivio.git
+cd Anivio
 ```
 
 ### Android

@@ -1,6 +1,9 @@
-name: Build Test IPA
+name: Build iOS IPA
 
 on:
+  push:
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       configuration:
@@ -11,6 +14,10 @@ on:
           - Debug
           - Release
         default: Release
+      publish:
+        description: Publish the Release IPA and update the LiveContainer source
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,13 +28,14 @@ concurrency:
 
 jobs:
   build:
-    name: Build unsigned full ${{ inputs.configuration }} IPA
+    name: Build unsigned full ${{ (inputs.configuration || 'Release') }} IPA
     runs-on: xcode-27
-    timeout-minutes: ${{ inputs.configuration == 'Release' && 75 || 30 }}
+    timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 75 || 30 }}
+    outputs:
+      version: ${{ steps.summary.outputs.version }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      IOS_CONFIGURATION: ${{ inputs.configuration }}
+      GRADLE_OPTS: -Dfile.encoding=UTF-8 -Dorg.gradle.configureondemand=true
+      IOS_CONFIGURATION: ${{ (inputs.configuration || 'Release') }}
       KOTLIN_DAEMON_JVMARGS: -Xmx2048M
       NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
@@ -68,7 +76,7 @@ jobs:
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
-      - name: Build unsigned full ${{ inputs.configuration }} IPA
+      - name: Build unsigned full ${{ (inputs.configuration || 'Release') }} IPA
         run: |
           (
             while sleep 60; do
@@ -84,6 +92,7 @@ jobs:
           ./scripts/build-ios-ipa.sh
 
       - name: Summarize IPA
+        id: summary
         run: |
           configuration_slug="$(printf '%s' "${IOS_CONFIGURATION}" | tr '[:upper:]' '[:lower:]')"
           ipa_path="$(find build/ios-ipa -maxdepth 1 -type f -name "*-full-${configuration_slug}.ipa" -print -quit)"
@@ -92,8 +101,10 @@ jobs:
             exit 1
           fi
 
+          version="$(sed -n 's/^MARKETING_VERSION=//p' iosApp/Configuration/Version.xcconfig)"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
           {
-            echo "## Test IPA"
+            echo "## iOS IPA"
             echo
             echo "- File: $(basename "${ipa_path}")"
             echo "- Size: $(du -h "${ipa_path}" | cut -f1)"
@@ -106,7 +117,72 @@ jobs:
       - name: Upload test IPA
         uses: actions/upload-artifact@v7
         with:
-          name: nuvio-test-${{ inputs.configuration }}-ipa-${{ github.sha }}
+          name: nuvio-test-${{ (inputs.configuration || 'Release') }}-ipa-${{ github.sha }}
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
           retention-days: 7
+
+  release:
+    name: Publish IPA on GitHub
+    if: >-
+      github.event_name == 'push' ||
+      (inputs.publish && inputs.configuration == 'Release' &&
+      github.ref_name == github.event.repository.default_branch)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: Download unsigned IPA
+        uses: actions/download-artifact@v8
+        with:
+          name: nuvio-test-Release-ipa-${{ github.sha }}
+          path: release-assets
+
+      - name: Publish release
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(release-assets/*.ipa)
+          if (( ${#packages[@]} != 1 )); then
+            echo "Expected exactly one IPA." >&2
+            exit 1
+          fi
+          unzip -tq "${packages[0]}"
+          ipa_path="release-assets/Anivio-${VERSION}.ipa"
+          mv "${packages[0]}" "${ipa_path}"
+          cat > release-notes.md <<'EOF'
+          Anivio brings anime-focused browsing to Nuvio Mobile, with horizontal episode cards,
+          watch progress, spoiler protection, filler labels, custom lists, and subtitle add-ons.
+
+          This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,
+          AltStore, and SideStore is documented in the repository README.
+          EOF
+          tag="v${VERSION}"
+          if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" != "${tag}" ]]; then
+            echo "Git tag ${GITHUB_REF_NAME} does not match the IPA version ${VERSION}." >&2
+            exit 1
+          fi
+          args=(
+            "${tag}" "${ipa_path}"
+            --repo "${GITHUB_REPOSITORY}"
+            --target "${GITHUB_SHA}"
+            --title "Anivio ${VERSION}"
+            --notes-file release-notes.md
+            --latest
+          )
+          gh release create "${args[@]}"
+
+  source:
+    name: Publish LiveContainer source
+    needs: [build, release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/update-store-source.yml
+    with:
+      tag: v${{ needs.build.outputs.version }}
+      version: ${{ needs.build.outputs.version }}
