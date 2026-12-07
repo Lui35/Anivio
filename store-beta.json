@@ -18,7 +18,18 @@
       "iconURL": "https://raw.githubusercontent.com/Lui35/Anivio/codex/anivio/iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png",
       "tintColor": "#1E88E5",
       "category": "entertainment",
-      "versions": [],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "164",
+          "date": "2026-12-07T10:19:47Z",
+          "localizedDescription": "Anivio brings anime-focused browsing to Nuvio Mobile, with horizontal episode cards,\nwatch progress, spoiler protection, filler labels, custom lists, and subtitle add-ons.\n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.0/Anivio-1.0.0.ipa",
+          "size": 85984424,
+          "sha256": "115ac568f2d501ff1a998601e6f5a55d5ca1a75e8d9decc5052db3e6ae75d3db",
+          "minOSVersion": "16.1"
+        }
+      ],
       "appPermissions": {
         "entitlements": [],
         "privacy": {
