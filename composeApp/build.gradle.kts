@@ -457,6 +457,10 @@ kotlin {
             baseName = "ComposeApp"
             isStatic = true
             freeCompilerArgs += listOf("-Xbinary=bundleId=$iosFrameworkBundleId")
+            // The hosted release runner runs out of heap during devirtualization analysis.
+            if (optimized && providers.gradleProperty("anivio.ios.skipDevirtualization").orNull == "true") {
+                freeCompilerArgs += "-Xdisable-phases=DevirtualizationAnalysis"
+            }
             if (iosDistribution == "full") {
                 linkerOpts(
                     "-lc++",
