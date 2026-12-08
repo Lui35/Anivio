@@ -40,6 +40,19 @@ env NUVIO_IOS_DISTRIBUTION=full xcodebuild \
 
 The shared app is built with Kotlin Multiplatform and Compose Multiplatform.
 
+## Link AniList
+
+Register an application in [AniList developer settings](https://anilist.co/settings/developer)
+with the redirect URI `nuvio://auth/anilist`. Open **Settings → Tracking → AniList** in
+Anivio, enter the public client ID, and approve access in the browser. A distributor
+can prefill the ID with `ANILIST_CLIENT_ID` in `local.properties` or the build
+environment. The mobile app only needs the public client ID.
+
+Choose **Use AniList for Library and Watch Progress** to show your AniList lists
+and watched history in Anivio. Saving an anime, changing its list status, and
+finishing episodes updates AniList. AniList stores a count of completed episodes.
+Anivio keeps partial playback positions locally.
+
 ## License
 
 [GNU General Public License v3.0](./LICENSE)

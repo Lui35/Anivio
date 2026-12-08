@@ -41,6 +41,7 @@ jobs:
         -Dorg.gradle.project.anivio.ios.limitLinkOptimizations=true
       IOS_CONFIGURATION: ${{ (inputs.configuration || 'Release') }}
       KOTLIN_DAEMON_JVMARGS: -Xmx2048M
+      ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
     steps:
@@ -158,8 +159,10 @@ jobs:
           ipa_path="release-assets/Anivio-${VERSION}.ipa"
           mv "${packages[0]}" "${ipa_path}"
           cat > release-notes.md <<'EOF'
-          Anime Mode now shows each season's episodes in a vertical list.
-          Episodes display Filler or Non-filler badges when their status is confirmed.
+          Link AniList under Settings → Tracking → Accounts to sync anime list status
+          and completed episodes both ways. Enter the public client ID from your
+          AniList developer application and register the redirect URI
+          `nuvio://auth/anilist`. Partial playback positions are saved in Anivio.
 
           This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,
           AltStore, and SideStore is documented in the repository README.

@@ -51,6 +51,9 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     @get:Input
     abstract val tmdbApiKey: Property<String>
 
+    @get:Input
+    abstract val aniListClientId: Property<String>
+
     @TaskAction
     fun generate() {
         val props = Properties()
@@ -96,6 +99,14 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |    const val API_KEY = "${tmdbApiKey.get()}"
                 |}
                 """.trimMargin()
+            )
+        }
+
+        outDir.resolve("com/nuvio/app/features/anilist").apply {
+            mkdirs()
+            resolve("AniListConfig.kt").writeText(
+                "package com.nuvio.app.features.anilist\n\n" +
+                    "internal const val DEFAULT_ANILIST_CLIENT_ID = \"${aniListClientId.get()}\"\n"
             )
         }
 
@@ -331,6 +342,7 @@ val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generat
     supabaseFallbackUrl.set(runtimeConfigValue("NUVIO_SUPABASE_FALLBACK_URL"))
     sentryDsn.set(runtimeConfigValue("SENTRY_DSN"))
     tmdbApiKey.set(runtimeConfigValue("TMDB_API_KEY"))
+    aniListClientId.set(runtimeConfigValue("ANILIST_CLIENT_ID").toIntOrNull()?.takeIf { it > 0 }?.toString().orEmpty())
     sentryEnvironment.set(
         when {
             requestedGradleTasks.any { "benchmark" in it } -> "benchmark"

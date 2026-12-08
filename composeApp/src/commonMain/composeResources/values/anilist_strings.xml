@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tracking_source_anilist">AniList</string>
+    <string name="settings_anilist_link">Link AniList</string>
+    <string name="settings_anilist_disconnect">Disconnect AniList</string>
+    <string name="settings_anilist_connected_as">Connected as %1$s</string>
+    <string name="settings_anilist_client_id">AniList client ID</string>
+    <string name="settings_anilist_app_setup">Open AniList developer settings</string>
+    <string name="settings_anilist_setup_description">Register Anivio on AniList with the redirect URI below, then enter its public client ID.</string>
+    <string name="settings_anilist_approval">Finish approving access in your browser.</string>
+    <string name="settings_anilist_connecting">Checking your AniList account…</string>
+    <string name="settings_anilist_connection_failed">AniList couldn’t connect. Check the client ID and redirect URI, then try again.</string>
+    <string name="settings_anilist_sync_now">Sync now</string>
+    <string name="settings_anilist_use_sources">Use AniList for Library and Watch Progress</string>
+    <string name="settings_anilist_sync_failed">Couldn’t refresh AniList. Try again.</string>
+    <string name="settings_anilist_library_description">Read and update your AniList anime lists.</string>
+    <string name="settings_anilist_progress_description">Sync completed episodes with AniList.</string>
+    <string name="library_anilist_title">AniList Library</string>
+    <string name="library_anilist_load_failed">Couldn’t load your AniList library</string>
+    <string name="library_anilist_empty_title">Your AniList library is empty</string>
+    <string name="library_anilist_empty_message">Add an anime in Anivio or on AniList to see it here.</string>
+</resources>

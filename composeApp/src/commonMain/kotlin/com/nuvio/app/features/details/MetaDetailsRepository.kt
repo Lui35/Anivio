@@ -8,6 +8,7 @@ import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
 import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.features.addons.supportsResource
+import com.nuvio.app.features.anilist.AniListIds
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.mdblist.MdbListMetadataService
@@ -354,6 +355,21 @@ object MetaDetailsRepository {
         addons.enabledAddons().any { addon -> addon.manifest == null && addon.isRefreshing }
 
     private suspend fun resolveMetaLookupId(itemId: String, itemType: String): String {
+        if (itemId.startsWith("anilist:")) {
+            val providers = findReadyMetaManifests(itemType, itemId)
+            if (providers.any { manifest ->
+                    manifest.resources.any { resource ->
+                        resource.name == "meta" && itemType in resource.types &&
+                            resource.idPrefixes.any { itemId.startsWith(it) }
+                    }
+                }
+            ) return itemId
+            val aliases = AniListIds.resolve(itemId)?.contentIds.orEmpty()
+            for (alias in aliases - itemId) {
+                if (findReadyMetaManifests(itemType, alias).isNotEmpty()) return alias
+            }
+            return itemId
+        }
         val tmdbId = itemId
             .takeIf { it.startsWith("tmdb:", ignoreCase = true) }
             ?.substringAfter(':')
