@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.1",
+          "buildVersion": "165",
+          "date": "2026-12-08T18:06:23Z",
+          "localizedDescription": "Anime Mode now shows each season's episodes in a vertical list.\nEpisodes display Filler or Non-filler badges when their status is confirmed.\n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.1/Anivio-1.0.1.ipa",
+          "size": 85758195,
+          "sha256": "d22452b385ba1d05451840bdd2cc966cd0b6516624fbec0fdeb49d9214288082",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.0",
           "buildVersion": "164",
           "date": "2026-12-07T10:19:47Z",
