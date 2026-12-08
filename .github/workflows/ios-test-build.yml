@@ -30,15 +30,16 @@ jobs:
   build:
     name: Build unsigned full ${{ (inputs.configuration || 'Release') }} IPA
     runs-on: xcode-27
-    timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 75 || 30 }}
+    timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 105 || 30 }}
     outputs:
       version: ${{ steps.summary.outputs.version }}
     env:
-      GRADLE_OPTS: -Dfile.encoding=UTF-8 -Dorg.gradle.configureondemand=true
+      GRADLE_OPTS: >-
+        -Dfile.encoding=UTF-8 -Dorg.gradle.configureondemand=true
+        '-Dorg.gradle.jvmargs=-Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M'
+        -Dorg.gradle.project.kotlin.native.jvmArgs=-Xmx4608M
       IOS_CONFIGURATION: ${{ (inputs.configuration || 'Release') }}
       KOTLIN_DAEMON_JVMARGS: -Xmx2048M
-      NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
     steps:
