@@ -263,6 +263,7 @@ fun DetailSeriesContent(
                                 )
                                 EpisodeListCard(
                                     video = episode,
+                                    filler = rememberEpisodeFillerStatus(meta.id, episode),
                                     fallbackImage = meta.background ?: meta.poster,
                                     progressEntry = progressByVideoId[episodeVideoId],
                                     imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -348,6 +349,7 @@ internal fun DetailSeriesListEpisode(
         )
         EpisodeListCard(
             video = episode,
+            filler = rememberEpisodeFillerStatus(meta.id, episode),
             fallbackImage = meta.background ?: meta.poster,
             progressEntry = progressByVideoId[episodeVideoId],
             imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -730,7 +732,7 @@ private fun EpisodeHorizontalRow(
 ) {
     val rowMetrics = rememberEpisodeHorizontalCardMetrics(maxWidthDp)
     val listState = rememberLazyListState()
-    var fillerNumbers by remember(parentMetaId) { mutableStateOf(emptySet<Int>()) }
+    var fillerStatuses by remember(parentMetaId) { mutableStateOf(emptyMap<Int, Boolean>()) }
     LaunchedEffect(parentMetaId, episodes, isAnime) {
         if (!isAnime) return@LaunchedEffect
         val numbers = episodes.map { episode ->
@@ -743,7 +745,7 @@ private fun EpisodeHorizontalRow(
             }.toSet()
         }.collectLatest { visiblePages ->
             for (page in visiblePages - loadedPages) {
-                fillerNumbers += AnimeFillerRepository.lookup(parentMetaId, page)
+                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page)
                 loadedPages += page
             }
         }
@@ -790,7 +792,7 @@ private fun EpisodeHorizontalRow(
             EpisodeHorizontalCard(
                 video = episode,
                 showWatchStatus = isAnime,
-                isFiller = episode.filler ?: (episode.animeEpisodeNumber(parentMetaId)?.let(fillerNumbers::contains) == true),
+                isFiller = (episode.filler ?: episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get)) == true,
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -931,7 +933,7 @@ private fun EpisodeHorizontalCard(
                 radius = metrics.badgeRadius,
                 horizontalPadding = metrics.badgeHorizontalPadding,
                 verticalPadding = metrics.badgeVerticalPadding,
-                backgroundAlpha = 0.42f,
+                backgroundColor = Color.Black.copy(alpha = 0.42f),
             )
 
             Text(
@@ -1150,13 +1152,14 @@ private fun EpisodeCodeBadge(
     radius: Dp,
     horizontalPadding: Dp,
     verticalPadding: Dp,
-    backgroundAlpha: Float,
+    backgroundColor: Color,
     modifier: Modifier = Modifier,
+    textColor: Color = Color.White.copy(alpha = 0.9f),
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(radius))
-            .background(Color.Black.copy(alpha = backgroundAlpha))
+            .background(backgroundColor)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
     ) {
         Text(
@@ -1166,7 +1169,7 @@ private fun EpisodeCodeBadge(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.sp,
             ),
-            color = Color.White.copy(alpha = 0.9f),
+            color = textColor,
             maxLines = 1,
         )
     }
@@ -1216,10 +1219,22 @@ private fun ImdbEpisodeRatingBadge(
     }
 }
 
+@Composable
+private fun rememberEpisodeFillerStatus(parentId: String, episode: MetaVideo): Boolean? {
+    episode.filler?.let { return it }
+    val number = episode.animeEpisodeNumber(parentId) ?: return null
+    var status by remember(parentId, number) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(parentId, number) {
+        status = AnimeFillerRepository.lookup(parentId, animeEpisodePage(number))[number]
+    }
+    return status
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeListCard(
     video: MetaVideo,
+    filler: Boolean?,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -1284,17 +1299,35 @@ private fun EpisodeListCard(
                     )
                 }
 
-                EpisodeCodeBadge(
-                    text = video.episodeBadge(),
-                    textSize = sizing.badgeTextSize,
-                    radius = sizing.badgeRadius,
-                    horizontalPadding = sizing.badgeHorizontalPadding,
-                    verticalPadding = sizing.badgeVerticalPadding,
-                    backgroundAlpha = 0.85f,
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 8.dp, top = 8.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    EpisodeCodeBadge(
+                        text = video.episodeBadge(),
+                        textSize = sizing.badgeTextSize,
+                        radius = sizing.badgeRadius,
+                        horizontalPadding = sizing.badgeHorizontalPadding,
+                        verticalPadding = sizing.badgeVerticalPadding,
+                        backgroundColor = Color.Black.copy(alpha = 0.85f),
+                    )
+                    if (filler != null) {
+                        val colors = MaterialTheme.colorScheme
+                        EpisodeCodeBadge(
+                            text = stringResource(
+                                if (filler) Res.string.anime_episode_filler else Res.string.anime_episode_non_filler,
+                            ),
+                            textSize = sizing.badgeTextSize,
+                            radius = sizing.badgeRadius,
+                            horizontalPadding = sizing.badgeHorizontalPadding,
+                            verticalPadding = sizing.badgeVerticalPadding,
+                            backgroundColor = if (filler) colors.tertiaryContainer else colors.surface,
+                            textColor = if (filler) colors.onTertiaryContainer else colors.onSurface,
+                        )
+                    }
+                }
 
                 NuvioAnimatedWatchedBadge(
                     isVisible = isWatched,

@@ -156,8 +156,8 @@ jobs:
           ipa_path="release-assets/Anivio-${VERSION}.ipa"
           mv "${packages[0]}" "${ipa_path}"
           cat > release-notes.md <<'EOF'
-          Anivio brings anime-focused browsing to Nuvio Mobile, with horizontal episode cards,
-          watch progress, spoiler protection, filler labels, custom lists, and subtitle add-ons.
+          Anime Mode now shows each season's episodes in a vertical list.
+          Episodes display Filler or Non-filler badges when their status is confirmed.
 
           This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,
           AltStore, and SideStore is documented in the repository README.

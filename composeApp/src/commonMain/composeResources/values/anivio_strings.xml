@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="anime_mode_title">Anime Mode</string>
-    <string name="anime_mode_description">Focus Home on anime, swipe through episodes, and blur thumbnails until watched.</string>
+    <string name="anime_mode_description">Focus Home on anime, browse episodes in a list, and blur thumbnails until watched.</string>
     <string name="anime_catalog_empty_title">Find anime to watch</string>
     <string name="anime_catalog_empty_message">Enable an anime catalog in Add-ons to see its titles here.</string>
     <string name="anime_catalog_add">Add Anime Kitsu</string>
     <string name="anime_catalog_enable">Enable Anime Kitsu</string>
     <string name="anime_catalog_installing">Adding Anime Kitsu…</string>
     <string name="anime_episode_filler">Filler</string>
+    <string name="anime_episode_non_filler">Non-filler</string>
     <string name="anime_episode_in_progress">In progress</string>
     <string name="subtitle_addon_presets">Subtitle add-ons</string>
     <string name="subtitle_addon_configure_description">Configure the provider, then paste its manifest link above.</string>

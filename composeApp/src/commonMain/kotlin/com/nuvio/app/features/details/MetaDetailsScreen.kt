@@ -223,7 +223,7 @@ fun MetaDetailsScreen(
     val useAnimeDetails = animeMode && isAnimeContent(type, id, displayedMeta?.genres.orEmpty())
     val metaScreenSettingsUiState = if (useAnimeDetails) {
         storedMetaSettings.copy(
-            episodeCardStyle = MetaEpisodeCardStyle.Horizontal,
+            episodeCardStyle = MetaEpisodeCardStyle.List,
             blurUnwatchedEpisodes = true,
         )
     } else {
