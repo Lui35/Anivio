@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.2",
+          "buildVersion": "166",
+          "date": "2026-12-09T16:31:05Z",
+          "localizedDescription": "Link AniList under Settings → Tracking → Accounts to sync anime list status\nand completed episodes both ways. Enter the public client ID from your\nAniList developer application and register the redirect URI\n`nuvio://auth/anilist`. Partial playback positions are saved in Anivio.\n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.2/Anivio-1.0.2.ipa",
+          "size": 85552158,
+          "sha256": "e949b327d43d3e5c5d9ef415a259a5340237219715fcd2d731c478a8688d6604",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.1",
           "buildVersion": "165",
           "date": "2026-12-08T18:06:23Z",
