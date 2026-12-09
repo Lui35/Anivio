@@ -469,9 +469,9 @@ kotlin {
             baseName = "ComposeApp"
             isStatic = true
             freeCompilerArgs += listOf("-Xbinary=bundleId=$iosFrameworkBundleId")
-            // These whole-program analyses exhaust the heap on the hosted release runner.
+            // These whole-program DFG/call-graph analyses exhaust the heap on the hosted release runner.
             if (optimized && providers.gradleProperty("anivio.ios.limitLinkOptimizations").orNull == "true") {
-                freeCompilerArgs += "-Xdisable-phases=DevirtualizationAnalysis,RemoveRedundantCallsToStaticInitializersPhase,DCEPhase"
+                freeCompilerArgs += "-Xdisable-phases=BuildDFG,DevirtualizationAnalysis,RemoveRedundantCallsToStaticInitializersPhase,Devirtualization,DCEPhase,EscapeAnalysis"
             }
             if (iosDistribution == "full") {
                 linkerOpts(
