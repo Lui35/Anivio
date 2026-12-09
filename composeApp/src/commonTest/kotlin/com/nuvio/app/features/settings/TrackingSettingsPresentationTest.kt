@@ -45,6 +45,8 @@ class TrackingSettingsPresentationTest {
         assertTrue(isTrackingBrandAvailable(TrackingBrand.TRAKT, true, false))
         assertFalse(isTrackingBrandAvailable(TrackingBrand.SIMKL, true, false))
         assertTrue(isTrackingBrandAvailable(TrackingBrand.SIMKL, false, true))
+        assertFalse(isTrackingBrandAvailable(TrackingBrand.ANILIST, true, true, mdblistConnected = true, anilistConnected = false))
+        assertTrue(isTrackingBrandAvailable(TrackingBrand.ANILIST, false, false, anilistConnected = true))
     }
 
     @Test

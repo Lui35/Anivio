@@ -1,14 +1,27 @@
 package com.nuvio.app.features.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,11 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.features.anilist.ANILIST_REDIRECT_URI
 import com.nuvio.app.features.anilist.AniListAuth
 import com.nuvio.app.features.anilist.AniListSync
@@ -33,8 +53,30 @@ import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.tracking.WatchProgressSource
 import com.nuvio.app.features.watchprogress.WatchProgressSourceCoordinator
 import kotlinx.coroutines.launch
-import nuvio.composeapp.generated.resources.*
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.settings_anilist_app_setup
+import nuvio.composeapp.generated.resources.settings_anilist_approval
+import nuvio.composeapp.generated.resources.settings_anilist_client_id
+import nuvio.composeapp.generated.resources.settings_anilist_connected_as
+import nuvio.composeapp.generated.resources.settings_anilist_connected_description
+import nuvio.composeapp.generated.resources.settings_anilist_connecting
+import nuvio.composeapp.generated.resources.settings_anilist_connection_failed
+import nuvio.composeapp.generated.resources.settings_anilist_disconnect
+import nuvio.composeapp.generated.resources.settings_anilist_finish_sign_in
+import nuvio.composeapp.generated.resources.settings_anilist_link
+import nuvio.composeapp.generated.resources.settings_anilist_open_login
+import nuvio.composeapp.generated.resources.settings_anilist_redirect_uri_copied
+import nuvio.composeapp.generated.resources.settings_anilist_redirect_uri_label
+import nuvio.composeapp.generated.resources.settings_anilist_setup_description
+import nuvio.composeapp.generated.resources.settings_anilist_sign_in_description
+import nuvio.composeapp.generated.resources.settings_anilist_sync_failed
+import nuvio.composeapp.generated.resources.settings_anilist_sync_now
+import nuvio.composeapp.generated.resources.settings_anilist_use_sources
+import nuvio.composeapp.generated.resources.settings_anilist_visit
 import org.jetbrains.compose.resources.stringResource
+
+private const val ANILIST_WEBSITE_URL = "https://anilist.co"
+private const val ANILIST_DEVELOPER_URL = "https://anilist.co/settings/developer"
 
 @Composable
 internal fun AniListProviderCard(modifier: Modifier = Modifier) {
@@ -43,40 +85,133 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
     val profileId = ProfileRepository.activeProfileId
     var clientId by rememberSaveable(profileId, state.clientId) { mutableStateOf(state.clientId) }
     val uriHandler = LocalUriHandler.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var couldNotOpen by remember { mutableStateOf(false) }
+    var redirectCopied by remember(profileId) { mutableStateOf(false) }
 
-    Card(modifier = modifier) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(Res.string.tracking_source_anilist), style = MaterialTheme.typography.titleMedium)
-            val username = state.username
-            if (username != null) {
-                Text(stringResource(Res.string.settings_anilist_connected_as, username))
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            WatchProgressSourceCoordinator.refreshProviderAndActiveSource(
-                                profileId, TrackingProviderId.ANILIST,
-                            ) { AniListSync.refresh(force = true) }
-                        }
-                    },
-                    enabled = !sync.loading,
-                ) { Text(stringResource(Res.string.settings_anilist_sync_now)) }
-                TextButton(onClick = {
+    val username = state.username
+    val mode = when {
+        username != null -> TrackingConnectionCardMode.CONNECTED
+        state.awaitingApproval -> TrackingConnectionCardMode.AWAITING_APPROVAL
+        else -> TrackingConnectionCardMode.DISCONNECTED
+    }
+    val hasValidClientId = clientId.toIntOrNull()?.let { it > 0 } == true
+    val errorMessage = when {
+        username != null && sync.generation == AniListAuth.accountGeneration && sync.failed ->
+            stringResource(Res.string.settings_anilist_sync_failed)
+        username == null && state.failed ->
+            stringResource(Res.string.settings_anilist_connection_failed)
+        else -> null
+    }
+
+    TrackingProviderCard(
+        brand = TrackingBrand.ANILIST,
+        mode = mode,
+        credentialsConfigured = hasValidClientId,
+        isLoading = state.connecting,
+        connectedLabel = stringResource(
+            Res.string.settings_anilist_connected_as,
+            username.orEmpty(),
+        ),
+        connectedDescription = stringResource(Res.string.settings_anilist_connected_description),
+        signInDescription = stringResource(Res.string.settings_anilist_sign_in_description),
+        finishSignInLabel = stringResource(Res.string.settings_anilist_finish_sign_in),
+        approvalDescription = stringResource(Res.string.settings_anilist_approval),
+        connectLabel = stringResource(Res.string.settings_anilist_link),
+        openLoginLabel = stringResource(Res.string.settings_anilist_open_login),
+        disconnectLabel = stringResource(Res.string.settings_anilist_disconnect),
+        missingCredentialsMessage = "",
+        showMissingCredentialsError = false,
+        syncLabel = stringResource(Res.string.settings_anilist_sync_now),
+        isSyncing = sync.loading,
+        statusMessage = if (state.connecting) stringResource(Res.string.settings_anilist_connecting) else null,
+        errorMessage = errorMessage,
+        websiteLabel = stringResource(Res.string.settings_anilist_visit),
+        websiteUrl = ANILIST_WEBSITE_URL,
+        connectedSecondaryAction = {
+            OutlinedButton(
+                onClick = {
                     TrackingSettingsRepository.setLibrarySourceMode(LibrarySourceMode.ANILIST)
                     scope.launch { WatchProgressSourceCoordinator.selectSource(profileId, WatchProgressSource.ANILIST) }
-                }) { Text(stringResource(Res.string.settings_anilist_use_sources)) }
-                TextButton(onClick = AniListAuth::disconnect) {
-                    Text(stringResource(Res.string.settings_anilist_disconnect))
-                }
-                if (sync.generation == AniListAuth.accountGeneration && sync.failed) Text(stringResource(Res.string.settings_anilist_sync_failed), color = MaterialTheme.colorScheme.error)
-            } else {
-                if ((state.clientId.isBlank() || state.failed) && !state.awaitingApproval) {
-                    Text(stringResource(Res.string.settings_anilist_setup_description))
-                    Text(ANILIST_REDIRECT_URI, style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { uriHandler.openUri("https://anilist.co/settings/developer") }) {
-                        Text(stringResource(Res.string.settings_anilist_app_setup))
+                },
+                enabled = !state.connecting && !sync.loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.44f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Color.White,
+                    disabledContentColor = Color.White.copy(alpha = 0.45f),
+                ),
+            ) {
+                Text(stringResource(Res.string.settings_anilist_use_sources))
+            }
+        },
+        disconnectedSetupContent = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(Res.string.settings_anilist_setup_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(NuvioTokens.Radius.md))
+                        .clickable {
+                            clipboardManager.setText(AnnotatedString(ANILIST_REDIRECT_URI))
+                            redirectCopied = true
+                        },
+                    shape = RoundedCornerShape(NuvioTokens.Radius.md),
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (redirectCopied) Res.string.settings_anilist_redirect_uri_copied
+                                    else Res.string.settings_anilist_redirect_uri_label,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (redirectCopied) Color(0xFF7CE8FF) else Color.White.copy(alpha = 0.72f),
+                            )
+                            Text(
+                                text = ANILIST_REDIRECT_URI,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (redirectCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(Res.string.settings_anilist_redirect_uri_label),
+                            tint = if (redirectCopied) Color(0xFF7CE8FF) else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
+                }
+                TextButton(
+                    onClick = { runCatching { uriHandler.openUri(ANILIST_DEVELOPER_URL) } },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7CE8FF)),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.settings_anilist_app_setup),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
                 OutlinedTextField(
                     value = clientId,
@@ -85,25 +220,36 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     enabled = !state.connecting,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        disabledTextColor = Color.White.copy(alpha = 0.55f),
+                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.44f),
+                        disabledBorderColor = Color.White.copy(alpha = 0.24f),
+                        focusedLabelColor = Color.White,
+                        unfocusedLabelColor = Color.White.copy(alpha = 0.72f),
+                        cursorColor = Color.White,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
-                    onClick = {
-                        couldNotOpen = runCatching {
-                            AniListAuth.connect(clientId)?.let(uriHandler::openUri)
-                        }.isFailure
-                    },
-                    enabled = !state.connecting && clientId.toIntOrNull()?.let { it > 0 } == true,
-                ) { Text(stringResource(Res.string.settings_anilist_link)) }
-                if (state.connecting) Text(stringResource(Res.string.settings_anilist_connecting))
-                if (state.awaitingApproval) {
-                    Text(stringResource(Res.string.settings_anilist_approval))
-                    TextButton(onClick = AniListAuth::cancel) { Text(stringResource(Res.string.action_cancel)) }
-                }
-                if (state.failed || couldNotOpen) {
-                    Text(stringResource(Res.string.settings_anilist_connection_failed), color = MaterialTheme.colorScheme.error)
-                }
             }
-        }
-    }
+        },
+        onConnectRequested = { AniListAuth.connect(clientId) },
+        onResumeAuthorization = {
+            AniListAuth.pendingAuthorizationUrl() ?: AniListAuth.connect(clientId)
+        },
+        onCancelAuthorization = AniListAuth::cancel,
+        onSyncRequested = {
+            scope.launch {
+                WatchProgressSourceCoordinator.refreshProviderAndActiveSource(
+                    profileId, TrackingProviderId.ANILIST,
+                ) { AniListSync.refresh(force = true) }
+            }
+        },
+        onDisconnect = AniListAuth::disconnect,
+        modifier = modifier,
+    )
 }

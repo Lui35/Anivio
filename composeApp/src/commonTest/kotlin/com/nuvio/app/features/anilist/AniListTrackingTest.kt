@@ -8,17 +8,30 @@ import kotlin.test.assertNull
 
 class AniListTrackingTest {
     @Test
-    fun validatesRedirectAndStateBeforeAcceptingFragmentToken() {
-        val token = "sample.oauth.token_000"
-        val url = "$ANILIST_REDIRECT_URI#access_token=$token&state=expected&expires_in=3600"
+    fun implicitAuthorizeUrlOmitsRedirectUriAndState() {
+        assertEquals(
+            "https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token",
+            buildAniListAuthorizeUrl("12345"),
+        )
+    }
 
-        val callback = assertNotNull(parseAniListCallback(url, "expected"))
+    @Test
+    fun validatesRedirectAndOptionalStateBeforeAcceptingFragmentToken() {
+        val token = "sample.oauth.token_000"
+        val implicitUrl = "$ANILIST_REDIRECT_URI#access_token=$token&token_type=Bearer&expires_in=31536000"
+        val implicitCallback = assertNotNull(parseAniListCallback(implicitUrl))
+        assertEquals(token, implicitCallback.token)
+        assertEquals(31_536_000L, implicitCallback.expiresIn)
+        assertNull(parseAniListCallback("$ANILIST_REDIRECT_URI#error=access_denied"))
+
+        val urlWithState = "$ANILIST_REDIRECT_URI#access_token=$token&state=expected&expires_in=3600"
+        val callback = assertNotNull(parseAniListCallback(urlWithState, "expected"))
         assertEquals(token, callback.token)
         assertEquals(3_600L, callback.expiresIn)
-        assertNull(parseAniListCallback(url, "other"))
-        assertNull(parseAniListCallback("$url&state=expected", "expected"))
-        assertNull(parseAniListCallback(url.replace("/anilist", "/other"), "expected"))
-        assertNull(parseAniListCallback(url.replace('#', '?'), "expected"))
+        assertNull(parseAniListCallback(urlWithState, "other"))
+        assertNull(parseAniListCallback("$urlWithState&state=expected", "expected"))
+        assertNull(parseAniListCallback(urlWithState.replace("/anilist", "/other"), "expected"))
+        assertNull(parseAniListCallback(urlWithState.replace('#', '?'), "expected"))
     }
 
     @Test

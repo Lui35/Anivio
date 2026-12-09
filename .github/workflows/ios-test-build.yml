@@ -161,10 +161,10 @@ jobs:
           ipa_path="release-assets/Anivio-${VERSION}.ipa"
           mv "${packages[0]}" "${ipa_path}"
           cat > release-notes.md <<'EOF'
-          Link AniList under Settings → Tracking → Accounts to sync anime list status
-          and completed episodes both ways. Enter the public client ID from your
-          AniList developer application and register the redirect URI
-          `nuvio://auth/anilist`. Partial playback positions are saved in Anivio.
+          Fixed AniList implicit OAuth sign-in (`unsupported_grant_type` error),
+          redesigned the AniList tracking card to match Trakt/Simkl/MDBList, added
+          one-tap copy for the `nuvio://auth/anilist` redirect URI, and improved
+          re-linking and retry handling when browser sign-in is interrupted.
 
           This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,
           AltStore, and SideStore is documented in the repository README.

@@ -1,14 +1,11 @@
 package com.nuvio.app.features.anilist
 
 import com.nuvio.app.features.profiles.ProfileRepository
-import com.nuvio.app.features.simkl.SimklPkceCrypto
-import com.nuvio.app.features.simkl.base64UrlWithoutPadding
 import com.nuvio.app.features.simkl.constantTimeEquals
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
 import com.nuvio.app.features.tracking.TrackingProviderDescriptor
 import com.nuvio.app.features.tracking.TrackingProviderId
-import io.ktor.http.encodeURLParameter
 import io.ktor.http.parseQueryString
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -26,13 +23,20 @@ import kotlin.time.Clock
 internal const val ANILIST_REDIRECT_URI = "nuvio://auth/anilist"
 private const val AUTHORIZATION_TIMEOUT_MS = 10 * 60 * 1_000L
 
+internal fun buildAniListAuthorizeUrl(clientId: String): String =
+    "https://anilist.co/api/v2/oauth/authorize?client_id=$clientId&response_type=token"
+
 internal class AniListCallback(val token: String, val expiresIn: Long?)
 
-internal fun parseAniListCallback(url: String, expectedState: String): AniListCallback? {
+internal fun parseAniListCallback(url: String, expectedState: String? = null): AniListCallback? {
     if (url.substringBefore('#') != ANILIST_REDIRECT_URI) return null
     val parameters = runCatching { parseQueryString(url.substringAfter('#', "")) }.getOrNull() ?: return null
-    val state = parameters.getAll("state")?.singleOrNull() ?: return null
-    if (expectedState.isBlank() || !constantTimeEquals(expectedState, state)) return null
+    val stateValues = parameters.getAll("state").orEmpty()
+    if (stateValues.size > 1) return null
+    if (expectedState != null) {
+        val state = stateValues.singleOrNull() ?: return null
+        if (expectedState.isBlank() || !constantTimeEquals(expectedState, state)) return null
+    }
     val token = parameters.getAll("access_token")?.singleOrNull() ?: return null
     if (token.length !in 16..8192 || !token.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "._-" }) return null
     return AniListCallback(token, parameters["expires_in"]?.toLongOrNull()?.takeIf { it in 1..63_072_000 })
@@ -44,7 +48,7 @@ internal class AniListSession(val token: String, val user: AniListUser, val expi
 }
 
 @Serializable
-private data class AniListPending(val state: String, val startedAt: Long)
+private data class AniListPending(val startedAt: Long, val state: String? = null)
 
 @Serializable
 private data class AniListStoredAuth(
@@ -118,14 +122,25 @@ internal object AniListAuth : TrackingAuthProvider {
 
     fun connect(clientId: String): String? = synchronized(lock) {
         ensureLoaded()
-        val id = clientId.trim().takeIf { it.toIntOrNull()?.let { value -> value > 0 } == true }
-            ?: return@synchronized null
-        val pending = AniListPending(SimklPkceCrypto.secureRandomBytes(32).base64UrlWithoutPadding(), now())
+        val id = normalizedClientId(clientId) ?: return@synchronized null
+        val pending = AniListPending(startedAt = now())
         replace(stored.copy(clientId = id, pending = pending), invalidate = true)
         publish()
-        "https://anilist.co/api/v2/oauth/authorize?client_id=$id&response_type=token" +
-            "&redirect_uri=${ANILIST_REDIRECT_URI.encodeURLParameter()}&state=${pending.state.encodeURLParameter()}"
+        authorizeUrl(id)
     }
+
+    fun pendingAuthorizationUrl(): String? = synchronized(lock) {
+        ensureLoaded()
+        if (stored.pending == null) return@synchronized null
+        val id = normalizedClientId(stored.clientId) ?: return@synchronized null
+        authorizeUrl(id)
+    }
+
+    private fun normalizedClientId(clientId: String): String? =
+        clientId.trim().takeIf { it.toIntOrNull()?.let { value -> value > 0 } == true }
+
+    // AniList's implicit grant endpoint rejects redirect_uri and state with unsupported_grant_type.
+    private fun authorizeUrl(clientId: String): String = buildAniListAuthorizeUrl(clientId)
 
     fun cancel() = synchronized(lock) {
         ensureLoaded()
@@ -145,11 +160,16 @@ internal object AniListAuth : TrackingAuthProvider {
             ensureLoaded()
             val pending = stored.pending ?: return true
             if (now() - pending.startedAt !in 0..AUTHORIZATION_TIMEOUT_MS) {
-                cancel()
+                replace(stored.copy(pending = null), invalidate = true)
                 publish(failed = true)
                 return true
             }
-            val callback = parseAniListCallback(url, pending.state) ?: return true
+            val callback = parseAniListCallback(url, pending.state)
+            if (callback == null) {
+                replace(stored.copy(pending = null), invalidate = true)
+                publish(failed = true)
+                return true
+            }
             replace(stored.copy(pending = null), invalidate = true)
             publish(connecting = true)
             Triple(requireNotNull(profileId), generation, callback)
