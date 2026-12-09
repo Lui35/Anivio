@@ -471,7 +471,7 @@ kotlin {
             freeCompilerArgs += listOf("-Xbinary=bundleId=$iosFrameworkBundleId")
             // These whole-program analyses exhaust the heap on the hosted release runner.
             if (optimized && providers.gradleProperty("anivio.ios.limitLinkOptimizations").orNull == "true") {
-                freeCompilerArgs += "-Xdisable-phases=DevirtualizationAnalysis,RemoveRedundantCallsToStaticInitializersPhase"
+                freeCompilerArgs += "-Xdisable-phases=DevirtualizationAnalysis,RemoveRedundantCallsToStaticInitializersPhase,DCEPhase"
             }
             if (iosDistribution == "full") {
                 linkerOpts(
