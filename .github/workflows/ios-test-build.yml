@@ -30,7 +30,7 @@ jobs:
   build:
     name: Build unsigned full ${{ (inputs.configuration || 'Release') }} IPA
     runs-on: xcode-27
-    timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 105 || 30 }}
+    timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 150 || 30 }}
     outputs:
       version: ${{ steps.summary.outputs.version }}
     env:
