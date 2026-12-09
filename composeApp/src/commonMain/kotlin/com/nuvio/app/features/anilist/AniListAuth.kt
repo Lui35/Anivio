@@ -21,6 +21,7 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 internal const val ANILIST_REDIRECT_URI = "nuvio://auth/anilist"
+internal const val ANILIST_PIN_REDIRECT_URI = "https://anilist.co/api/v2/oauth/pin"
 private const val AUTHORIZATION_TIMEOUT_MS = 10 * 60 * 1_000L
 
 internal fun buildAniListAuthorizeUrl(clientId: String): String =
@@ -28,9 +29,12 @@ internal fun buildAniListAuthorizeUrl(clientId: String): String =
 
 internal class AniListCallback(val token: String, val expiresIn: Long?)
 
-internal fun parseAniListCallback(url: String, expectedState: String? = null): AniListCallback? {
-    if (url.substringBefore('#') != ANILIST_REDIRECT_URI) return null
-    val parameters = runCatching { parseQueryString(url.substringAfter('#', "")) }.getOrNull() ?: return null
+internal fun isValidAniListToken(token: String): Boolean =
+    token.length in 16..8192 &&
+        token.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "._-" }
+
+private fun parseCallbackParameters(rawQuery: String, expectedState: String?): AniListCallback? {
+    val parameters = runCatching { parseQueryString(rawQuery) }.getOrNull() ?: return null
     val stateValues = parameters.getAll("state").orEmpty()
     if (stateValues.size > 1) return null
     if (expectedState != null) {
@@ -38,8 +42,30 @@ internal fun parseAniListCallback(url: String, expectedState: String? = null): A
         if (expectedState.isBlank() || !constantTimeEquals(expectedState, state)) return null
     }
     val token = parameters.getAll("access_token")?.singleOrNull() ?: return null
-    if (token.length !in 16..8192 || !token.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "._-" }) return null
+    if (!isValidAniListToken(token)) return null
     return AniListCallback(token, parameters["expires_in"]?.toLongOrNull()?.takeIf { it in 1..63_072_000 })
+}
+
+internal fun parseAniListCallback(url: String, expectedState: String? = null): AniListCallback? {
+    if (url.substringBefore('#') != ANILIST_REDIRECT_URI) return null
+    return parseCallbackParameters(url.substringAfter('#', ""), expectedState)
+}
+
+internal fun parseAniListManualInput(rawInput: String): AniListCallback? {
+    val input = rawInput.trim()
+    if (input.isBlank()) return null
+    val fragment = input.substringAfter('#', "")
+    if (fragment.isNotEmpty()) {
+        return parseCallbackParameters(fragment, expectedState = null)
+    }
+    val query = input.substringAfter('?', "")
+    if (query.isNotEmpty()) {
+        return parseCallbackParameters(query, expectedState = null)
+    }
+    if (input.contains("access_token=")) {
+        return parseCallbackParameters(input, expectedState = null)
+    }
+    return input.takeIf(::isValidAniListToken)?.let { AniListCallback(it, expiresIn = null) }
 }
 
 @Serializable
@@ -174,8 +200,25 @@ internal object AniListAuth : TrackingAuthProvider {
             publish(connecting = true)
             Triple(requireNotNull(profileId), generation, callback)
         }
+        completeAuthorization(authorization.first, authorization.second, authorization.third)
+        return true
+    }
+
+    fun submitManualToken(rawInput: String, clientId: String = ""): Boolean {
+        val callback = parseAniListManualInput(rawInput) ?: return false
+        val authorization = synchronized(lock) {
+            ensureLoaded()
+            val updatedClientId = normalizedClientId(clientId) ?: stored.clientId
+            replace(stored.copy(clientId = updatedClientId, pending = null), invalidate = true)
+            publish(connecting = true)
+            Triple(requireNotNull(profileId), generation, callback)
+        }
+        completeAuthorization(authorization.first, authorization.second, authorization.third)
+        return true
+    }
+
+    private fun completeAuthorization(profile: Int, attempt: Long, callback: AniListCallback) {
         scope.launch {
-            val (profile, attempt, callback) = authorization
             try {
                 val user = AniListApi.viewer(callback.token)
                 val session = AniListSession(callback.token, user, callback.expiresIn?.let { now() + it * 1_000 })
@@ -193,7 +236,6 @@ internal object AniListAuth : TrackingAuthProvider {
                 }
             }
         }
-        return true
     }
 
     fun account(): AniListAccount? = synchronized(lock) {

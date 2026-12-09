@@ -325,6 +325,7 @@ internal fun TrackingProviderCard(
     websiteUrl: String? = null,
     showMissingCredentialsError: Boolean = true,
     connectedSecondaryAction: (@Composable ColumnScope.() -> Unit)? = null,
+    approvalExtraContent: (@Composable ColumnScope.() -> Unit)? = null,
     disconnectedSetupContent: (@Composable ColumnScope.() -> Unit)? = null,
     onConnectRequested: suspend () -> String?,
     onResumeAuthorization: suspend () -> String?,
@@ -480,6 +481,7 @@ internal fun TrackingProviderCard(
                                 enabled = !isLoading,
                                 onClick = { actionScope.launch { openUrl(onResumeAuthorization()) } },
                             )
+                            approvalExtraContent?.invoke(this)
                             OutlinedButton(
                                 onClick = onCancelAuthorization,
                                 enabled = !isLoading,

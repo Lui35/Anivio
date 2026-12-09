@@ -35,6 +35,21 @@ class AniListTrackingTest {
     }
 
     @Test
+    fun parsesManualPinUrlCallbackUrlAndRawAccessToken() {
+        val token = "sample.oauth.token_000"
+        val pinCallback = "$ANILIST_PIN_REDIRECT_URI#access_token=$token&token_type=Bearer&expires_in=31536000"
+        val directCallback = "$ANILIST_REDIRECT_URI#access_token=$token&token_type=Bearer&expires_in=3600"
+
+        assertEquals(token, assertNotNull(parseAniListManualInput(pinCallback)).token)
+        assertEquals(token, assertNotNull(parseAniListManualInput(directCallback)).token)
+        assertEquals(3600L, parseAniListManualInput(directCallback)?.expiresIn)
+        assertEquals(token, assertNotNull(parseAniListManualInput("  $token  ")).token)
+        assertNull(parseAniListManualInput("$ANILIST_PIN_REDIRECT_URI#error=invalid_client"))
+        assertNull(parseAniListManualInput("{\"error\":\"invalid_client\"}"))
+        assertNull(parseAniListManualInput("short"))
+    }
+
+    @Test
     fun usesAbsoluteAddonNumberAndRejectsAmbiguousSeasonNumber() {
         val media = buildTrackingMediaReference(
             "series", "kitsu:11", "kitsu:11:101", seasonNumber = 2, episodeNumber = 1,
