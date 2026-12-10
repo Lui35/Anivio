@@ -1768,11 +1768,25 @@ internal fun formatEpisodeResumeTimestamp(positionMs: Long): String {
     }
 }
 
+internal fun formatEpisodeRemainingLabel(remainingMs: Long): String {
+    val totalSeconds = (remainingMs.coerceAtLeast(0L) / 1_000L)
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return when {
+        hours > 0L -> "${hours}h ${minutes}m left"
+        minutes > 0L -> "${minutes}m left"
+        else -> "${seconds}s left"
+    }
+}
+
 internal fun formatEpisodeResumeProgress(entry: WatchProgressEntry): String? {
     if (entry.isCompleted || entry.lastPositionMs <= 0L) return null
     val current = formatEpisodeResumeTimestamp(entry.lastPositionMs)
     return if (entry.durationMs > 0L) {
-        "$current / ${formatEpisodeResumeTimestamp(entry.durationMs)}"
+        val total = formatEpisodeResumeTimestamp(entry.durationMs)
+        val remaining = formatEpisodeRemainingLabel((entry.durationMs - entry.lastPositionMs).coerceAtLeast(0L))
+        "$current / $total · $remaining"
     } else {
         current
     }

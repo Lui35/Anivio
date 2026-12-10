@@ -5,6 +5,8 @@ import com.nuvio.app.features.player.hasReachedEpisodeEndingOrThreshold
 import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.tracking.buildTrackingMediaReference
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
+import com.nuvio.app.features.watchprogress.WatchProgressUiState
+import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -131,6 +133,9 @@ class AniListTrackingTest {
 
         val sorted = listOf(sequel, movie, spinoff, special).sortedWith(aniListRelatedMediaComparator)
         assertEquals(listOf(87528, 110318, 131680, 195604), sorted.map { it.media.id })
+        assertTrue(sequel.isMainStory)
+        assertFalse(movie.isMainStory)
+        assertFalse(spinoff.isMainStory)
         assertEquals("Sequel", formatAniListRelationLabel("SEQUEL", "TV"))
         assertEquals("Side Story · Movie", formatAniListRelationLabel("SIDE_STORY", "MOVIE"))
     }
@@ -180,7 +185,13 @@ class AniListTrackingTest {
             lastUpdatedEpochMs = 1_000L,
             isCompleted = false,
         )
-        assertEquals("4:00 / 24:00", formatEpisodeResumeProgress(partial))
+        assertEquals("4:00 / 24:00 · 20m left", formatEpisodeResumeProgress(partial))
         assertNull(formatEpisodeResumeProgress(partial.copy(isCompleted = true)))
+
+        val map = WatchProgressUiState(entries = listOf(partial)).byVideoIdForContent(
+            parentMetaId = "kitsu:13209",
+            siblingIds = setOf("anilist:97940"),
+        )
+        assertEquals(partial, map[buildPlaybackVideoId("kitsu:13209", 1, 1, "kitsu:13209:1")])
     }
 }

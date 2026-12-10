@@ -162,6 +162,7 @@ fun LibraryScreen(
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTypeName by rememberSaveable { mutableStateOf<String?>(null) }
     var cloudSearchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedAniListHorizontalSection by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedType = remember(selectedTypeName) {
         selectedTypeName?.let { runCatching { CloudLibraryItemType.valueOf(it) }.getOrNull() }
     }
@@ -189,10 +190,27 @@ fun LibraryScreen(
     }
     val providerOrders = rememberLibraryProviderOrders(uiState.sourceMode, orderListKeys, effectiveSortOption)
     val visibleSortOption = if (providerOrders.failed) LibrarySortOption.DEFAULT else effectiveSortOption
-    val sortedSections = remember(uiState.sections, displaySettings, uiState.sourceMode, sourceMode, providerOrders) {
+    val sortedSections = remember(
+        uiState.sections,
+        displaySettings,
+        uiState.sourceMode,
+        sourceMode,
+        providerOrders,
+        selectedAniListHorizontalSection,
+    ) {
         if (sourceMode == LibraryViewMode.Saved && displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) {
+            val baseSections = if (uiState.sourceMode == LibrarySourceMode.ANILIST) {
+                val selectedKey = selectedAniListHorizontalSection
+                if (selectedKey != null) {
+                    uiState.sections.filter { it.type == selectedKey }
+                } else {
+                    uiState.sections.filter { it.items.isNotEmpty() || it.type.startsWith(LOCAL_LIST_PREFIX) }
+                }
+            } else {
+                uiState.sections
+            }
             sortLibrarySections(
-                sections = uiState.sections,
+                sections = baseSections,
                 selected = visibleSortOption,
                 sourceMode = uiState.sourceMode,
                 providerOrders = providerOrders.ranks,
@@ -399,7 +417,15 @@ fun LibraryScreen(
                                 }
                             },
                         )
+                        val savedSourceLabel = when (uiState.sourceMode) {
+                            LibrarySourceMode.LOCAL -> stringResource(Res.string.library_source_saved)
+                            LibrarySourceMode.TRAKT -> stringResource(Res.string.tracking_provider_trakt)
+                            LibrarySourceMode.SIMKL -> stringResource(Res.string.tracking_provider_simkl)
+                            LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_title)
+                            LibrarySourceMode.ANILIST -> stringResource(Res.string.tracking_provider_anilist)
+                        }
                         LibrarySourceSwitch(
+                            savedLabel = savedSourceLabel,
                             selectedMode = sourceMode,
                             showServers = hasServers,
                             onModeSelected = { mode ->
@@ -407,6 +433,31 @@ fun LibraryScreen(
                             },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
+                        if (
+                            sourceMode == LibraryViewMode.Saved &&
+                            uiState.sourceMode == LibrarySourceMode.ANILIST &&
+                            uiState.isLoaded &&
+                            uiState.sections.isNotEmpty()
+                        ) {
+                            val activeAniListSection = if (displaySettings.layoutMode == LibraryLayoutMode.VERTICAL) {
+                                verticalProjection.selectedSectionKey ?: LOCAL_LIBRARY_LIST_KEY
+                            } else {
+                                selectedAniListHorizontalSection ?: LOCAL_LIBRARY_LIST_KEY
+                            }
+                            AniListCategoryStrip(
+                                totalCount = uiState.items.size,
+                                sections = uiState.sections,
+                                selectedSectionKey = activeAniListSection,
+                                onSelectSection = { sectionKey ->
+                                    if (displaySettings.layoutMode == LibraryLayoutMode.VERTICAL) {
+                                        LibraryDisplaySettingsRepository.setSelectedSection(sectionKey)
+                                    } else {
+                                        selectedAniListHorizontalSection = sectionKey.takeIf { it != LOCAL_LIBRARY_LIST_KEY }
+                                    }
+                                },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
@@ -494,7 +545,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    uiState.sections.isEmpty() -> {
+                    (uiState.sections.isEmpty() || (uiState.sourceMode == LibrarySourceMode.ANILIST && uiState.items.isEmpty())) -> {
                         item {
                             HomeEmptyStateCard(
                                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -767,6 +818,7 @@ private fun LazyListScope.cloudLibrarySkeletonItems() {
 
 @Composable
 private fun LibrarySourceSwitch(
+    savedLabel: String,
     selectedMode: LibraryViewMode,
     showServers: Boolean,
     onModeSelected: (LibraryViewMode) -> Unit,
@@ -777,7 +829,7 @@ private fun LibrarySourceSwitch(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         LibraryChip(
-            label = stringResource(Res.string.library_source_saved),
+            label = savedLabel,
             selected = selectedMode == LibraryViewMode.Saved,
             onClick = { onModeSelected(LibraryViewMode.Saved) },
         )
@@ -791,6 +843,38 @@ private fun LibrarySourceSwitch(
                 label = stringResource(Res.string.library_source_servers),
                 selected = selectedMode == LibraryViewMode.Servers,
                 onClick = { onModeSelected(LibraryViewMode.Servers) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AniListCategoryStrip(
+    totalCount: Int,
+    sections: List<LibrarySection>,
+    selectedSectionKey: String,
+    onSelectSection: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val allLabel = stringResource(Res.string.library_all_lists)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LibraryChip(
+            label = "$allLabel ($totalCount)",
+            selected = selectedSectionKey == LOCAL_LIBRARY_LIST_KEY,
+            onClick = { onSelectSection(LOCAL_LIBRARY_LIST_KEY) },
+        )
+        sections.forEach { section ->
+            val title = localizedLibrarySectionTitle(section.type, section.displayTitle)
+            LibraryChip(
+                label = "$title (${section.items.size})",
+                selected = selectedSectionKey == section.type,
+                onClick = { onSelectSection(section.type) },
             )
         }
     }
@@ -1274,10 +1358,21 @@ private fun LazyListScope.librarySections(
         items = displaySections,
         key = { section -> "library-horizontal:${section.type}" },
     ) { section ->
-        if (section.previewEntries.isEmpty() && section.type.startsWith(LOCAL_LIST_PREFIX)) {
+        if (section.previewEntries.isEmpty()) {
+            val sectionTitle = localizedLibrarySectionTitle(section.type, section.displayTitle)
             HomeEmptyStateCard(
-                title = section.displayTitle,
-                message = stringResource(Res.string.library_custom_list_empty),
+                title = if (section.type.startsWith(LOCAL_LIST_PREFIX)) {
+                    sectionTitle
+                } else {
+                    stringResource(Res.string.library_anilist_category_empty, sectionTitle)
+                },
+                message = stringResource(
+                    if (section.type.startsWith(LOCAL_LIST_PREFIX)) {
+                        Res.string.library_custom_list_empty
+                    } else {
+                        Res.string.library_anilist_category_empty_hint
+                    },
+                ),
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             return@items

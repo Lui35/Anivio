@@ -209,6 +209,8 @@ internal fun buildLibraryVerticalProjection(
 ): LibraryVerticalProjection {
     val customSections = sections.filter { it.type.startsWith(LOCAL_LIST_PREFIX) }
     val availableSections = when {
+        sourceMode == LibrarySourceMode.ANILIST && sections.isNotEmpty() ->
+            listOf(LibrarySection(LOCAL_LIBRARY_LIST_KEY, "", emptyList())) + sections
         sourceMode.isRemoteTrackingSource -> sections
         customSections.isNotEmpty() -> listOf(LibrarySection(LOCAL_LIBRARY_LIST_KEY, "", emptyList())) + customSections
         else -> emptyList()

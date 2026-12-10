@@ -11,6 +11,7 @@ import com.nuvio.app.features.addons.supportsResource
 import com.nuvio.app.features.anilist.AniListApi
 import com.nuvio.app.features.anilist.AniListAuth
 import com.nuvio.app.features.anilist.AniListIds
+import com.nuvio.app.features.anilist.AniListMedia
 import com.nuvio.app.features.anilist.AniListRelatedMedia
 import com.nuvio.app.features.anilist.formatAniListRelationLabel
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
@@ -596,7 +597,9 @@ object MetaDetailsRepository {
             releaseInfo = media.seasonYear?.toString(),
             status = media.status,
             genres = media.genres,
+            trailers = listOfNotNull(media.toMetaTrailerOrNull()),
             relatedSeries = related.map { it.toMetaPreview() },
+            relatedSeriesMainStory = related.filter { it.isMainStory }.map { it.toMetaPreview() },
         )
     }
 
@@ -610,12 +613,40 @@ object MetaDetailsRepository {
         val candidateId = listOf(fallbackItemId, meta.id).firstOrNull { it.isAnimeCatalogId() } ?: return meta
         val aniListId = AniListIds.resolve(candidateId)?.aniList ?: return meta
         val token = runCatching { AniListAuth.account()?.session?.token }.getOrNull()
-        val related = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-            runCatching { AniListApi.mediaWithRelations(token = token, id = aniListId).second }
+        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+            runCatching { AniListApi.mediaWithRelations(token = token, id = aniListId) }
                 .onFailure { error -> log.w { "Failed to load AniList related series for ${meta.id}: ${error.message}" } }
                 .getOrNull()
-        }.orEmpty()
-        return if (related.isEmpty()) meta else meta.copy(relatedSeries = related.map { it.toMetaPreview() })
+        } ?: return meta
+        val (media, related) = fetched
+        val fallbackTrailers = if (meta.trailers.isEmpty()) {
+            listOfNotNull(media.toMetaTrailerOrNull())
+        } else {
+            meta.trailers
+        }
+        return if (related.isEmpty() && fallbackTrailers == meta.trailers) {
+            meta
+        } else {
+            meta.copy(
+                trailers = fallbackTrailers,
+                relatedSeries = related.map { it.toMetaPreview() },
+                relatedSeriesMainStory = related.filter { it.isMainStory }.map { it.toMetaPreview() },
+            )
+        }
+    }
+
+    private fun AniListMedia.toMetaTrailerOrNull(): MetaTrailer? {
+        val youtubeId = trailer?.id?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        if (!trailer.site.equals("youtube", ignoreCase = true)) return null
+        return MetaTrailer(
+            id = "anilist-trailer-$id",
+            key = youtubeId,
+            name = "$name Trailer",
+            site = "YouTube",
+            type = "Trailer",
+            official = true,
+            thumbnail = trailer.thumbnail ?: "https://i.ytimg.com/vi/$youtubeId/hqdefault.jpg",
+        )
     }
 
     private fun hasAniListRelationCandidate(meta: MetaDetails, fallbackItemId: String): Boolean =

@@ -24,10 +24,13 @@ import com.nuvio.app.core.poster.withCustomPosterUrl
 import com.nuvio.app.core.ui.NuvioDropdownChip
 import com.nuvio.app.core.ui.NuvioDropdownOption
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import com.nuvio.app.features.home.components.PosterGridRow
 import com.nuvio.app.features.home.components.PosterGridSkeletonRow
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.library_all_lists
+import nuvio.composeapp.generated.resources.library_anilist_category_empty
+import nuvio.composeapp.generated.resources.library_anilist_category_empty_hint
 import nuvio.composeapp.generated.resources.library_filter_all_types
 import nuvio.composeapp.generated.resources.library_filter_genre
 import nuvio.composeapp.generated.resources.library_filter_list
@@ -190,6 +193,22 @@ internal fun LazyListScope.libraryVerticalContent(
     onPosterClick: ((LibraryItem) -> Unit)?,
     onPosterLongClick: ((LibraryItem, LibrarySection) -> Unit)?,
 ) {
+    if (projection.entries.isEmpty()) {
+        val selectedSection = projection.availableSections.firstOrNull {
+            it.type == projection.selectedSectionKey
+        }
+        if (selectedSection != null && selectedSection.type != LOCAL_LIBRARY_LIST_KEY) {
+            item(key = "library-vertical-empty:${selectedSection.type}") {
+                val sectionTitle = localizedLibrarySectionTitle(selectedSection.type, selectedSection.displayTitle)
+                HomeEmptyStateCard(
+                    title = stringResource(Res.string.library_anilist_category_empty, sectionTitle),
+                    message = stringResource(Res.string.library_anilist_category_empty_hint),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+        return
+    }
     items(
         items = projection.entries.chunked(columns),
         key = { rowEntries ->

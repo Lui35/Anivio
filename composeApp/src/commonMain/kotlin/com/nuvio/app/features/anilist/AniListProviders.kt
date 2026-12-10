@@ -82,8 +82,8 @@ internal object AniListLibraryProvider : TrackingLibraryProvider {
         val grouped = items.groupBy { it.listKeys.single() }
         return TrackingLibrarySnapshot(
             items = items,
-            sections = libraryTabs.mapNotNull { tab ->
-                grouped[tab.key]?.let { LibrarySection(tab.key, tab.title, it) }
+            sections = libraryTabs.map { tab ->
+                LibrarySection(tab.key, tab.title, grouped[tab.key].orEmpty())
             },
             tabs = libraryTabs,
             hasLoaded = state.refreshedAt != null,

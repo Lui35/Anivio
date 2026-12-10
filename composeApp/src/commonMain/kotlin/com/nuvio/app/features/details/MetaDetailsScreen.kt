@@ -112,6 +112,7 @@ import com.nuvio.app.features.details.components.DetailHero
 import com.nuvio.app.features.details.components.DetailMetaInfo
 import com.nuvio.app.features.details.components.DetailPosterRailSection
 import com.nuvio.app.features.details.components.DetailProductionSection
+import com.nuvio.app.features.details.components.DetailRelatedSeriesSection
 import com.nuvio.app.features.details.components.DetailSeriesContent
 import com.nuvio.app.features.details.components.DetailSeriesListEpisode
 import com.nuvio.app.features.details.components.DetailSeriesListHeader
@@ -249,8 +250,24 @@ fun MetaDetailsScreen(
     val showIdSiblings = remember(watchProgressUiState.entries) {
         WatchProgressRepository.showIdSiblings()
     }
-    val progressByVideoId = remember(watchProgressUiState.entries, id, showIdSiblings) {
-        watchProgressUiState.byVideoIdForContent(id, siblingIds = showIdSiblings[id].orEmpty())
+    val activeProgressContentId = displayedMeta?.id?.takeIf { it.isNotBlank() } ?: id
+    val combinedProgressSiblings = remember(id, activeProgressContentId, showIdSiblings) {
+        buildSet {
+            add(id)
+            add(activeProgressContentId)
+            addAll(showIdSiblings[id].orEmpty())
+            addAll(showIdSiblings[activeProgressContentId].orEmpty())
+        } - activeProgressContentId
+    }
+    val progressByVideoId = remember(
+        watchProgressUiState.entries,
+        activeProgressContentId,
+        combinedProgressSiblings,
+    ) {
+        watchProgressUiState.byVideoIdForContent(
+            parentMetaId = activeProgressContentId,
+            siblingIds = combinedProgressSiblings,
+        )
     }
     val playerSettingsUiState by remember {
         PlayerSettingsRepository.ensureLoaded()
@@ -2487,9 +2504,10 @@ private fun ConfiguredMetaSections(
             }
             MetaScreenSectionKey.RELATED_SERIES -> {
                 if (hasRelatedSeriesSection) {
-                    DetailPosterRailSection(
+                    DetailRelatedSeriesSection(
                         title = stringResource(Res.string.details_related_series),
-                        items = meta.relatedSeries,
+                        allItems = meta.relatedSeries,
+                        mainStoryItems = meta.relatedSeriesMainStory,
                         watchedKeys = watchedKeys,
                         fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                         showHeader = showHeader,

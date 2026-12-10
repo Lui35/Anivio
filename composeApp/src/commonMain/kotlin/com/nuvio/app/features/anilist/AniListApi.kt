@@ -29,6 +29,13 @@ internal data class AniListTitle(val userPreferred: String? = null, val romaji: 
 internal data class AniListCover(val large: String? = null)
 
 @Serializable
+internal data class AniListTrailer(
+    val id: String? = null,
+    val site: String? = null,
+    val thumbnail: String? = null,
+)
+
+@Serializable
 internal data class AniListMedia(
     val id: Int,
     val idMal: Int? = null,
@@ -44,6 +51,7 @@ internal data class AniListMedia(
     val seasonYear: Int? = null,
     val description: String? = null,
     val genres: List<String> = emptyList(),
+    val trailer: AniListTrailer? = null,
 ) {
     val name: String get() = title.userPreferred ?: title.romaji ?: "AniList #$id"
     val idKey: String get() = "anilist:$id"
@@ -56,7 +64,10 @@ internal data class AniListMedia(
 internal data class AniListRelatedMedia(
     val relationType: String = "OTHER",
     val media: AniListMedia,
-)
+) {
+    val isMainStory: Boolean
+        get() = relationType.uppercase() in setOf("PREQUEL", "SEQUEL", "PARENT")
+}
 
 @Serializable
 private data class AniListRelationEdgePayload(
@@ -84,6 +95,7 @@ private data class AniListMediaWithRelationsPayload(
     val seasonYear: Int? = null,
     val description: String? = null,
     val genres: List<String> = emptyList(),
+    val trailer: AniListTrailer? = null,
     val relations: AniListRelationConnectionPayload? = null,
 )
 
@@ -167,6 +179,7 @@ internal object AniListApi {
                 $mediaFields
                 description(asHtml: false)
                 genres
+                trailer { id site thumbnail }
                 relations {
                   edges {
                     relationType
@@ -192,6 +205,7 @@ internal object AniListApi {
             seasonYear = payload.seasonYear,
             description = payload.description,
             genres = payload.genres,
+            trailer = payload.trailer,
         )
         val related = payload.relations?.edges
             .orEmpty()

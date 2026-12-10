@@ -5,7 +5,9 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.library_status_completed
 import nuvio.composeapp.generated.resources.library_status_dropped
 import nuvio.composeapp.generated.resources.library_status_on_hold
+import nuvio.composeapp.generated.resources.library_status_paused
 import nuvio.composeapp.generated.resources.library_status_plan_to_watch
+import nuvio.composeapp.generated.resources.library_status_rewatching
 import nuvio.composeapp.generated.resources.library_status_watching
 import nuvio.composeapp.generated.resources.media_anime
 import nuvio.composeapp.generated.resources.media_channels
@@ -26,6 +28,12 @@ private val librarySectionTitleResources: Map<String, StringResource> = mapOf(
     "simkl:status:hold" to Res.string.library_status_on_hold,
     "simkl:status:completed" to Res.string.library_status_completed,
     "simkl:status:dropped" to Res.string.library_status_dropped,
+    "anilist:status:current" to Res.string.library_status_watching,
+    "anilist:status:planning" to Res.string.library_status_plan_to_watch,
+    "anilist:status:completed" to Res.string.library_status_completed,
+    "anilist:status:paused" to Res.string.library_status_paused,
+    "anilist:status:dropped" to Res.string.library_status_dropped,
+    "anilist:status:repeating" to Res.string.library_status_rewatching,
 )
 
 @Composable

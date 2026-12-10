@@ -2650,10 +2650,23 @@
     <string name="hero_watched_short">Watched</string>
     <string name="hero_open_categories">Choose list or category</string>
     <string name="details_related_series">Related Series</string>
+    <string name="details_related_main_story">Main Story</string>
+    <string name="details_related_all">All</string>
     <string name="details_related_series_powered_by_anilist">Powered by AniList</string>
     <string name="settings_meta_related_series">Related Series</string>
     <string name="settings_meta_related_series_description">Chronological prequels, sequels, side stories, and movies.</string>
     <string name="meta_section_related_series_title">Related Series</string>
     <string name="meta_section_related_series_description">Related seasons, sequels, and spin-offs.</string>
     <string name="episode_resume_at">%1$s / %2$s</string>
+    <string name="library_status_paused">Paused</string>
+    <string name="library_status_rewatching">Rewatching</string>
+    <string name="library_anilist_category_empty">Nothing in %1$s yet</string>
+    <string name="library_anilist_category_empty_hint">Open any anime and tap the Bookmark icon to move it into this category.</string>
+    <string name="settings_continue_watching_preview_title">LIVE PREVIEW</string>
+    <string name="settings_continue_watching_preview_in_progress_badge">4:00 / 24:00 · 20m left</string>
+    <string name="settings_continue_watching_preview_up_next_badge">Up Next · E5</string>
+    <string name="settings_continue_watching_preview_blur_tag">Blurred</string>
+    <string name="settings_continue_watching_preview_watched_tag">Watched</string>
+    <string name="settings_continue_watching_preview_thumb_ep">Episode art</string>
+    <string name="settings_continue_watching_preview_thumb_poster">Show poster</string>
 </resources>

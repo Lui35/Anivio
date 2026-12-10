@@ -163,23 +163,30 @@ data class WatchProgressUiState(
         parentMetaId: String,
         siblingIds: Set<String> = emptySet(),
     ): Map<String, WatchProgressEntry> {
+        val candidateParentIds = (listOf(parentMetaId) + siblingIds)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val candidateParentIdSet = candidateParentIds.toSet()
         val matching = entries.filter { entry ->
-            entry.parentMetaId == parentMetaId || entry.parentMetaId in siblingIds
+            entry.parentMetaId.trim() in candidateParentIdSet
         }
         val byVideo = matching
             .groupBy(WatchProgressEntry::videoId)
             .mapValues { (_, candidates) -> candidates.maxWith(watchProgressEntryFreshnessComparator) }
             .toMutableMap()
         matching.forEach { entry ->
-            val fallbackKey = buildPlaybackVideoId(
-                parentMetaId = parentMetaId,
-                seasonNumber = entry.seasonNumber,
-                episodeNumber = entry.episodeNumber,
-                fallbackVideoId = entry.videoId,
-            )
-            val existing = byVideo[fallbackKey]
-            if (existing == null || entry.isFresherThan(existing)) {
-                byVideo[fallbackKey] = entry
+            candidateParentIds.forEach { targetParentId ->
+                val fallbackKey = buildPlaybackVideoId(
+                    parentMetaId = targetParentId,
+                    seasonNumber = entry.seasonNumber,
+                    episodeNumber = entry.episodeNumber,
+                    fallbackVideoId = entry.videoId,
+                )
+                val existing = byVideo[fallbackKey]
+                if (existing == null || entry.isFresherThan(existing)) {
+                    byVideo[fallbackKey] = entry
+                }
             }
         }
         return byVideo
