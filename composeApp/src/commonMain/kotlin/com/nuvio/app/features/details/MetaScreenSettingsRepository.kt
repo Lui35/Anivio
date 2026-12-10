@@ -51,6 +51,9 @@ data class MetaScreenSettingsUiState(
     val posterTransitionEnabled: Boolean = false,
     val showOverallRatings: Boolean = true,
     val episodeRatingsVisibility: EpisodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL,
+    val fillerBadgeVisibility: AnimeFillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY,
+    val fillerBadgeStyle: AnimeFillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL,
+    val includeRecapAsFiller: Boolean = true,
 )
 
 enum class MetaScreenBackgroundMode {
@@ -100,6 +103,36 @@ enum class MetaEpisodeCardStyle {
     }
 }
 
+enum class AnimeFillerBadgeVisibility {
+    FILLER_ONLY,
+    FILLER_AND_NON_FILLER,
+    HIDDEN,
+    ;
+
+    fun shouldShowBadge(isFiller: Boolean): Boolean = when (this) {
+        FILLER_ONLY -> isFiller
+        FILLER_AND_NON_FILLER -> true
+        HIDDEN -> false
+    }
+
+    companion object {
+        fun parse(raw: String?): AnimeFillerBadgeVisibility =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FILLER_ONLY
+    }
+}
+
+enum class AnimeFillerBadgeStyle {
+    AMBER_PILL,
+    OUTLINE,
+    COMPACT,
+    ;
+
+    companion object {
+        fun parse(raw: String?): AnimeFillerBadgeStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: AMBER_PILL
+    }
+}
+
 internal fun MetaScreenSectionItem.tabGroupForRendering(
     episodeCardStyle: MetaEpisodeCardStyle,
 ): Int? = if (
@@ -137,6 +170,12 @@ private data class StoredMetaScreenSettingsPayload(
     val showOverallRatings: Boolean = true,
     @SerialName("episode_ratings_visibility")
     val episodeRatingsVisibility: String = EpisodeRatingsVisibility.SHOW_ALL.name,
+    @SerialName("filler_badge_visibility")
+    val fillerBadgeVisibility: String = AnimeFillerBadgeVisibility.FILLER_ONLY.name,
+    @SerialName("filler_badge_style")
+    val fillerBadgeStyle: String = AnimeFillerBadgeStyle.AMBER_PILL.name,
+    @SerialName("include_recap_as_filler")
+    val includeRecapAsFiller: Boolean = true,
 )
 
 private data class MetaScreenSectionDefinition(
@@ -216,6 +255,9 @@ object MetaScreenSettingsRepository {
     private var blurUnwatchedEpisodes: Boolean = false
     private var showOverallRatings: Boolean = true
     private var episodeRatingsVisibility: EpisodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL
+    private var fillerBadgeVisibility: AnimeFillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY
+    private var fillerBadgeStyle: AnimeFillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL
+    private var includeRecapAsFiller: Boolean = true
     private var posterTransitionEnabled: Boolean = false
     private fun localizedString(resource: StringResource): String = runBlocking { getString(resource) }
 
@@ -239,6 +281,9 @@ object MetaScreenSettingsRepository {
                 posterTransitionEnabled = parsed.posterTransitionEnabled
                 showOverallRatings = parsed.showOverallRatings
                 episodeRatingsVisibility = EpisodeRatingsVisibility.parse(parsed.episodeRatingsVisibility)
+                fillerBadgeVisibility = AnimeFillerBadgeVisibility.parse(parsed.fillerBadgeVisibility)
+                fillerBadgeStyle = AnimeFillerBadgeStyle.parse(parsed.fillerBadgeStyle)
+                includeRecapAsFiller = parsed.includeRecapAsFiller
                 preferences = parsed.items.mapNotNull { item ->
                     val key = runCatching { MetaScreenSectionKey.valueOf(item.key) }.getOrNull() ?: return@mapNotNull null
                     key to item
@@ -262,6 +307,9 @@ object MetaScreenSettingsRepository {
         posterTransitionEnabled = false
         showOverallRatings = true
         episodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL
+        fillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY
+        fillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL
+        includeRecapAsFiller = true
         _uiState.value = MetaScreenSettingsUiState()
         ensureLoaded()
     }
@@ -319,6 +367,27 @@ object MetaScreenSettingsRepository {
         persist()
     }
 
+    fun setFillerBadgeVisibility(visibility: AnimeFillerBadgeVisibility) {
+        ensureLoaded()
+        fillerBadgeVisibility = visibility
+        publish()
+        persist()
+    }
+
+    fun setFillerBadgeStyle(style: AnimeFillerBadgeStyle) {
+        ensureLoaded()
+        fillerBadgeStyle = style
+        publish()
+        persist()
+    }
+
+    fun setIncludeRecapAsFiller(enabled: Boolean) {
+        ensureLoaded()
+        includeRecapAsFiller = enabled
+        publish()
+        persist()
+    }
+
     fun setPosterTransitionEnabled(enabled: Boolean) {
         ensureLoaded()
         posterTransitionEnabled = enabled
@@ -350,6 +419,9 @@ object MetaScreenSettingsRepository {
         posterTransitionEnabled = false
         showOverallRatings = true
         episodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL
+        fillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY
+        fillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL
+        includeRecapAsFiller = true
         _uiState.value = MetaScreenSettingsUiState()
     }
 
@@ -404,6 +476,9 @@ object MetaScreenSettingsRepository {
         posterTransitionEnabled = false
         showOverallRatings = true
         episodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL
+        fillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY
+        fillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL
+        includeRecapAsFiller = true
         normalizePreferences()
         publish()
         persist()
@@ -476,6 +551,9 @@ object MetaScreenSettingsRepository {
             posterTransitionEnabled = posterTransitionEnabled,
             showOverallRatings = showOverallRatings,
             episodeRatingsVisibility = episodeRatingsVisibility,
+            fillerBadgeVisibility = fillerBadgeVisibility,
+            fillerBadgeStyle = fillerBadgeStyle,
+            includeRecapAsFiller = includeRecapAsFiller,
         )
     }
 
@@ -493,6 +571,9 @@ object MetaScreenSettingsRepository {
                     posterTransitionEnabled = posterTransitionEnabled,
                     showOverallRatings = showOverallRatings,
                     episodeRatingsVisibility = episodeRatingsVisibility.name,
+                    fillerBadgeVisibility = fillerBadgeVisibility.name,
+                    fillerBadgeStyle = fillerBadgeStyle.name,
+                    includeRecapAsFiller = includeRecapAsFiller,
                 ),
             ),
         )

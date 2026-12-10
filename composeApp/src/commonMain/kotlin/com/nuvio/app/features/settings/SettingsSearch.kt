@@ -827,6 +827,9 @@ internal fun settingsSearchEntries(
         PlaybackSearchRow("meta-episode-cards", stringResource(Res.string.settings_meta_episode_cards), stringResource(Res.string.settings_meta_episode_cards_description)),
         PlaybackSearchRow("meta-shuffle", stringResource(Res.string.random_episode_title), stringResource(Res.string.layout_random_episode_sub)),
         PlaybackSearchRow("meta-blur-episodes", stringResource(Res.string.settings_meta_blur_unwatched_episodes), stringResource(Res.string.settings_meta_blur_unwatched_episodes_description)),
+        PlaybackSearchRow("meta-filler-badges", stringResource(Res.string.settings_meta_filler_visibility), stringResource(Res.string.settings_meta_filler_visibility_description)),
+        PlaybackSearchRow("meta-filler-recap", stringResource(Res.string.settings_meta_filler_include_recap), stringResource(Res.string.settings_meta_filler_include_recap_description)),
+        PlaybackSearchRow("meta-filler-style", stringResource(Res.string.settings_meta_filler_style), stringResource(Res.string.settings_meta_filler_style_description)),
     ).forEach { row ->
         addRow(
             page = SettingsPage.MetaScreen,

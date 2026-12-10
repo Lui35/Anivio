@@ -36,8 +36,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,7 @@ import com.nuvio.app.features.details.animeEpisodeNumber
 import com.nuvio.app.features.details.animeEpisodePage
 import com.nuvio.app.features.home.isAnimeContent
 import nuvio.composeapp.generated.resources.anime_episode_filler
+import nuvio.composeapp.generated.resources.anime_episode_non_filler
 import nuvio.composeapp.generated.resources.anime_episode_in_progress
 import nuvio.composeapp.generated.resources.library_watched_filter_unwatched
 import nuvio.composeapp.generated.resources.library_watched_filter_watched
@@ -86,6 +89,8 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.nuvioCardDepth
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.core.ui.posterCardClickable
+import com.nuvio.app.features.details.AnimeFillerBadgeStyle
+import com.nuvio.app.features.details.AnimeFillerBadgeVisibility
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.EpisodeRatingsVisibility
 import com.nuvio.app.features.details.MetaEpisodeCardStyle
@@ -124,6 +129,9 @@ fun DetailSeriesContent(
     episodeRatings: Map<Pair<Int, Int>, Double> = emptyMap(),
     episodeRatingsVisibility: EpisodeRatingsVisibility = EpisodeRatingsVisibility.SHOW_ALL,
     blurUnwatchedEpisodes: Boolean = false,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY,
+    fillerBadgeStyle: AnimeFillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL,
+    includeRecapAsFiller: Boolean = true,
     onEpisodeClick: ((MetaVideo) -> Unit)? = null,
     onEpisodeLongPress: ((MetaVideo) -> Unit)? = null,
     onSeasonLongPress: ((Int) -> Unit)? = null,
@@ -245,6 +253,9 @@ fun DetailSeriesContent(
                             episodeRatings = episodeRatings,
                             episodeRatingsVisibility = episodeRatingsVisibility,
                             blurUnwatchedEpisodes = blurUnwatchedEpisodes,
+                            fillerBadgeVisibility = fillerBadgeVisibility,
+                            fillerBadgeStyle = fillerBadgeStyle,
+                            includeRecapAsFiller = includeRecapAsFiller,
                             preferredEpisodeNumber = preferredEpisodeNumberForSeason(
                                 displayedSeasonNumber = seasonForContent,
                                 preferredSeasonNumber = preferredSeasonNumber,
@@ -266,7 +277,9 @@ fun DetailSeriesContent(
                                 )
                                 EpisodeListCard(
                                     video = episode,
-                                    filler = rememberEpisodeFillerStatus(meta.id, episode),
+                                    filler = rememberEpisodeFillerStatus(meta.id, episode, fillerBadgeVisibility, includeRecapAsFiller),
+                                    fillerBadgeVisibility = fillerBadgeVisibility,
+                                    fillerBadgeStyle = fillerBadgeStyle,
                                     fallbackImage = meta.background ?: meta.poster,
                                     progressEntry = progressByVideoId[episodeVideoId],
                                     imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -338,6 +351,9 @@ internal fun DetailSeriesListEpisode(
     episodeRatings: Map<Pair<Int, Int>, Double>,
     episodeRatingsVisibility: EpisodeRatingsVisibility,
     blurUnwatchedEpisodes: Boolean,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility = AnimeFillerBadgeVisibility.FILLER_ONLY,
+    fillerBadgeStyle: AnimeFillerBadgeStyle = AnimeFillerBadgeStyle.AMBER_PILL,
+    includeRecapAsFiller: Boolean = true,
     onEpisodeClick: ((MetaVideo) -> Unit)?,
     onEpisodeLongPress: ((MetaVideo) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -352,7 +368,9 @@ internal fun DetailSeriesListEpisode(
         )
         EpisodeListCard(
             video = episode,
-            filler = rememberEpisodeFillerStatus(meta.id, episode),
+            filler = rememberEpisodeFillerStatus(meta.id, episode, fillerBadgeVisibility, includeRecapAsFiller),
+            fillerBadgeVisibility = fillerBadgeVisibility,
+            fillerBadgeStyle = fillerBadgeStyle,
             fallbackImage = meta.background ?: meta.poster,
             progressEntry = progressByVideoId[episodeVideoId],
             imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -729,15 +747,21 @@ private fun EpisodeHorizontalRow(
     episodeRatings: Map<Pair<Int, Int>, Double>,
     episodeRatingsVisibility: EpisodeRatingsVisibility,
     blurUnwatchedEpisodes: Boolean,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility,
+    fillerBadgeStyle: AnimeFillerBadgeStyle,
+    includeRecapAsFiller: Boolean,
     preferredEpisodeNumber: Int? = null,
     onEpisodeClick: ((MetaVideo) -> Unit)?,
     onEpisodeLongPress: ((MetaVideo) -> Unit)?,
 ) {
     val rowMetrics = rememberEpisodeHorizontalCardMetrics(maxWidthDp)
     val listState = rememberLazyListState()
-    var fillerStatuses by remember(parentMetaId) { mutableStateOf(emptyMap<Int, Boolean>()) }
-    LaunchedEffect(parentMetaId, episodes, isAnime) {
-        if (!isAnime) return@LaunchedEffect
+    var fillerStatuses by remember(parentMetaId, includeRecapAsFiller) { mutableStateOf(emptyMap<Int, Boolean>()) }
+    LaunchedEffect(parentMetaId, episodes, isAnime, fillerBadgeVisibility, includeRecapAsFiller) {
+        if (!isAnime || fillerBadgeVisibility == AnimeFillerBadgeVisibility.HIDDEN) {
+            fillerStatuses = emptyMap()
+            return@LaunchedEffect
+        }
         val numbers = episodes.map { episode ->
             if (episode.filler == null) episode.animeEpisodeNumber(parentMetaId) else null
         }
@@ -748,7 +772,7 @@ private fun EpisodeHorizontalRow(
             }.toSet()
         }.collectLatest { visiblePages ->
             for (page in visiblePages - loadedPages) {
-                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page)
+                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page, includeRecap = includeRecapAsFiller)
                 loadedPages += page
             }
         }
@@ -796,6 +820,8 @@ private fun EpisodeHorizontalRow(
                 video = episode,
                 showWatchStatus = isAnime,
                 filler = episode.filler ?: episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get),
+                fillerBadgeVisibility = fillerBadgeVisibility,
+                fillerBadgeStyle = fillerBadgeStyle,
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -822,6 +848,8 @@ private fun EpisodeHorizontalCard(
     video: MetaVideo,
     showWatchStatus: Boolean,
     filler: Boolean?,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility,
+    fillerBadgeStyle: AnimeFillerBadgeStyle,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -942,8 +970,10 @@ private fun EpisodeHorizontalCard(
                     backgroundColor = Color.Black.copy(alpha = 0.42f),
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (filler == true) {
+                if (filler != null && fillerBadgeVisibility.shouldShowBadge(filler)) {
                     EpisodeFillerBadge(
+                        isFiller = filler,
+                        style = fillerBadgeStyle,
                         textSize = metrics.badgeTextSize,
                         radius = metrics.badgeRadius,
                     )
@@ -1160,38 +1190,66 @@ private fun formatEpisodeRuntime(runtimeMinutes: Int): String {
 }
 
 @Composable
-private fun EpisodeFillerBadge(
+internal fun EpisodeFillerBadge(
+    isFiller: Boolean,
+    style: AnimeFillerBadgeStyle,
     textSize: androidx.compose.ui.unit.TextUnit,
     radius: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val backgroundColor = Color(0xFFFF8F00)
-    val borderColor = Color(0xFFFFD54F)
-    val contentColor = Color(0xFF1F1200)
+    val label = stringResource(
+        if (isFiller) Res.string.anime_episode_filler else Res.string.anime_episode_non_filler,
+    )
     val shape = RoundedCornerShape((radius.value + 2f).dp)
-    val label = stringResource(Res.string.anime_episode_filler).uppercase()
+    val backgroundColor = when (style) {
+        AnimeFillerBadgeStyle.AMBER_PILL -> if (isFiller) Color(0xFFFF8F00) else Color(0xFF17362A).copy(alpha = 0.92f)
+        AnimeFillerBadgeStyle.OUTLINE -> Color.Black.copy(alpha = 0.68f)
+        AnimeFillerBadgeStyle.COMPACT -> Color.Black.copy(alpha = 0.58f)
+    }
+    val borderColor = when (style) {
+        AnimeFillerBadgeStyle.AMBER_PILL -> if (isFiller) Color(0xFFFFD54F) else Color(0xFF52B788).copy(alpha = 0.7f)
+        AnimeFillerBadgeStyle.OUTLINE -> if (isFiller) Color(0xFFFFB300) else Color(0xFF52B788).copy(alpha = 0.8f)
+        AnimeFillerBadgeStyle.COMPACT -> Color.White.copy(alpha = 0.16f)
+    }
+    val contentColor = when (style) {
+        AnimeFillerBadgeStyle.AMBER_PILL -> if (isFiller) Color(0xFF1F1200) else Color(0xFFD8F3DC)
+        AnimeFillerBadgeStyle.OUTLINE -> if (isFiller) Color(0xFFFFD54F) else Color(0xFFB7E4C7)
+        AnimeFillerBadgeStyle.COMPACT -> Color.White.copy(alpha = 0.94f)
+    }
+    val dotColor = if (isFiller) Color(0xFFFF9800) else Color(0xFF4CAF50)
+    val horizontalPad = if (style == AnimeFillerBadgeStyle.COMPACT) 6.dp else 8.dp
+    val verticalPad = if (style == AnimeFillerBadgeStyle.COMPACT) 3.dp else 4.dp
 
     Row(
         modifier = modifier
             .clip(shape)
             .background(backgroundColor)
             .border(width = 1.dp, color = borderColor, shape = shape)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = horizontalPad, vertical = verticalPad),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.PriorityHigh,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(13.dp),
-        )
+        if (style == AnimeFillerBadgeStyle.COMPACT) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        } else {
+            Icon(
+                imageVector = if (isFiller) Icons.Rounded.PriorityHigh else Icons.Rounded.Check,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(13.dp),
+            )
+        }
         Text(
-            text = label,
+            text = if (isFiller && style != AnimeFillerBadgeStyle.COMPACT) label.uppercase() else label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = (textSize.value + 1f).sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.4.sp,
+                fontSize = if (isFiller && style != AnimeFillerBadgeStyle.COMPACT) (textSize.value + 1f).sp else textSize,
+                fontWeight = if (isFiller) FontWeight.ExtraBold else FontWeight.SemiBold,
+                letterSpacing = if (isFiller && style != AnimeFillerBadgeStyle.COMPACT) 0.4.sp else 0.sp,
             ),
             color = contentColor,
             maxLines = 1,
@@ -1275,12 +1333,18 @@ private fun ImdbEpisodeRatingBadge(
 }
 
 @Composable
-private fun rememberEpisodeFillerStatus(parentId: String, episode: MetaVideo): Boolean? {
+private fun rememberEpisodeFillerStatus(
+    parentId: String,
+    episode: MetaVideo,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility,
+    includeRecapAsFiller: Boolean,
+): Boolean? {
+    if (fillerBadgeVisibility == AnimeFillerBadgeVisibility.HIDDEN) return null
     episode.filler?.let { return it }
     val number = episode.animeEpisodeNumber(parentId) ?: return null
-    var status by remember(parentId, number) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(parentId, number) {
-        status = AnimeFillerRepository.lookup(parentId, animeEpisodePage(number))[number]
+    var status by remember(parentId, number, includeRecapAsFiller) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(parentId, number, includeRecapAsFiller) {
+        status = AnimeFillerRepository.lookup(parentId, animeEpisodePage(number), includeRecap = includeRecapAsFiller)[number]
     }
     return status
 }
@@ -1290,6 +1354,8 @@ private fun rememberEpisodeFillerStatus(parentId: String, episode: MetaVideo): B
 private fun EpisodeListCard(
     video: MetaVideo,
     filler: Boolean?,
+    fillerBadgeVisibility: AnimeFillerBadgeVisibility,
+    fillerBadgeStyle: AnimeFillerBadgeStyle,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -1368,8 +1434,10 @@ private fun EpisodeListCard(
                         verticalPadding = sizing.badgeVerticalPadding,
                         backgroundColor = Color.Black.copy(alpha = 0.85f),
                     )
-                    if (filler == true) {
+                    if (filler != null && fillerBadgeVisibility.shouldShowBadge(filler)) {
                         EpisodeFillerBadge(
+                            isFiller = filler,
+                            style = fillerBadgeStyle,
                             textSize = sizing.badgeTextSize,
                             radius = sizing.badgeRadius,
                         )

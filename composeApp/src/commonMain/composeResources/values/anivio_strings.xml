@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="anime_mode_title">Anime Mode</string>
-    <string name="anime_mode_description">Focus Home on anime, browse episodes in a list, and blur thumbnails until watched.</string>
+    <string name="anime_mode_description">Focus Home on anime catalogs and enable anime episode filler detection.</string>
     <string name="anime_catalog_empty_title">Find anime to watch</string>
     <string name="anime_catalog_empty_message">Enable an anime catalog in Add-ons to see its titles here.</string>
     <string name="anime_catalog_add">Add Anime Kitsu</string>
@@ -10,6 +10,24 @@
     <string name="anime_episode_filler">Filler</string>
     <string name="anime_episode_non_filler">Non-filler</string>
     <string name="anime_episode_in_progress">In progress</string>
+    <string name="settings_meta_filler_visibility">Filler badges</string>
+    <string name="settings_meta_filler_visibility_description">Choose which anime episodes show a badge.</string>
+    <string name="settings_meta_filler_visibility_filler_only">Filler only</string>
+    <string name="settings_meta_filler_visibility_filler_only_description">Shows a badge only on filler episodes.</string>
+    <string name="settings_meta_filler_visibility_both">Filler &amp; non-filler</string>
+    <string name="settings_meta_filler_visibility_both_description">Shows badges on both filler and canon episodes.</string>
+    <string name="settings_meta_filler_visibility_hidden">Off</string>
+    <string name="settings_meta_filler_visibility_hidden_description">Hides filler badges on anime episodes.</string>
+    <string name="settings_meta_filler_include_recap">Include recap episodes</string>
+    <string name="settings_meta_filler_include_recap_description">Count recap episodes (such as Black Clover Ep 29) as filler.</string>
+    <string name="settings_meta_filler_style">Filler badge style</string>
+    <string name="settings_meta_filler_style_description">Pick how filler badges look on episode cards and lists.</string>
+    <string name="settings_meta_filler_style_amber_pill">Bold Amber</string>
+    <string name="settings_meta_filler_style_amber_pill_description">High-contrast amber badge with alert icon.</string>
+    <string name="settings_meta_filler_style_outline">Outline</string>
+    <string name="settings_meta_filler_style_outline_description">Dark translucent pill with amber border.</string>
+    <string name="settings_meta_filler_style_compact">Compact Dot</string>
+    <string name="settings_meta_filler_style_compact_description">Minimal tag with colored status dot.</string>
     <string name="subtitle_addon_presets">Subtitle add-ons</string>
     <string name="subtitle_addon_configure_description">Configure the provider, then paste its manifest link above.</string>
     <string name="library_all_lists">All lists</string>

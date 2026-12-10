@@ -128,8 +128,6 @@ import com.nuvio.app.features.details.components.TabletDetailHero
 import com.nuvio.app.features.details.components.TrailerPlayerPopup
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.supportsEpisodeArtworkBlur
-import com.nuvio.app.features.home.isAnimeContent
-import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.PendingTrackingMembershipRemoval
@@ -215,20 +213,10 @@ fun MetaDetailsScreen(
     val uiState by MetaDetailsRepository.uiState.collectAsStateWithLifecycle()
     val displayedMeta = uiState.meta?.takeIf { it.type == type && it.id == id }
         ?: MetaDetailsRepository.peek(type, id)
-    val storedMetaSettings by remember {
+    val metaScreenSettingsUiState by remember {
         MetaScreenSettingsRepository.ensureLoaded()
         MetaScreenSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
-    val animeMode by ThemeSettingsRepository.animeMode.collectAsStateWithLifecycle()
-    val useAnimeDetails = animeMode && isAnimeContent(type, id, displayedMeta?.genres.orEmpty())
-    val metaScreenSettingsUiState = if (useAnimeDetails) {
-        storedMetaSettings.copy(
-            episodeCardStyle = MetaEpisodeCardStyle.List,
-            blurUnwatchedEpisodes = true,
-        )
-    } else {
-        storedMetaSettings
-    }
     val mdbListSettings by remember {
         MdbListSettingsRepository.ensureLoaded()
         MdbListSettingsRepository.uiState
@@ -2183,6 +2171,9 @@ private fun LazyListScope.configuredMetaSectionItems(
                     episodeRatings = episodeImdbRatings,
                     episodeRatingsVisibility = settings.episodeRatingsVisibility,
                     blurUnwatchedEpisodes = blurUnwatchedEpisodes,
+                    fillerBadgeVisibility = settings.fillerBadgeVisibility,
+                    fillerBadgeStyle = settings.fillerBadgeStyle,
+                    includeRecapAsFiller = settings.includeRecapAsFiller,
                     onEpisodeClick = onEpisodeClick,
                     onEpisodeLongPress = onEpisodeLongPress,
                 )
@@ -2464,6 +2455,9 @@ private fun ConfiguredMetaSections(
                         episodeRatings = episodeImdbRatings,
                         episodeRatingsVisibility = settings.episodeRatingsVisibility,
                         blurUnwatchedEpisodes = blurUnwatchedEpisodes,
+                        fillerBadgeVisibility = settings.fillerBadgeVisibility,
+                        fillerBadgeStyle = settings.fillerBadgeStyle,
+                        includeRecapAsFiller = settings.includeRecapAsFiller,
                         onEpisodeClick = onEpisodeClick,
                         onEpisodeLongPress = onEpisodeLongPress,
                         onSeasonLongPress = onSeasonLongPress,

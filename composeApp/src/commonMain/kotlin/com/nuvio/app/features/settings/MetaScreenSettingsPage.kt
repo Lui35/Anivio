@@ -53,16 +53,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.build.TrailerPlaybackMode
 import com.nuvio.app.core.ui.Chip
 import com.nuvio.app.core.ui.NuvioActionLabel
+import com.nuvio.app.features.details.AnimeFillerBadgeStyle
+import com.nuvio.app.features.details.AnimeFillerBadgeVisibility
 import com.nuvio.app.features.details.MetaEpisodeCardStyle
 import com.nuvio.app.features.details.MetaScreenBackgroundMode
 import com.nuvio.app.features.details.MetaScreenSectionItem
 import com.nuvio.app.features.details.MetaScreenSectionKey
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsUiState
+import com.nuvio.app.features.details.components.EpisodeFillerBadge
 import com.nuvio.app.supportsPosterNavigationMotion
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_reorder
@@ -92,6 +96,24 @@ import nuvio.composeapp.generated.resources.settings_meta_episodes
 import nuvio.composeapp.generated.resources.settings_meta_episodes_description
 import nuvio.composeapp.generated.resources.settings_meta_blur_unwatched_episodes
 import nuvio.composeapp.generated.resources.settings_meta_blur_unwatched_episodes_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_include_recap
+import nuvio.composeapp.generated.resources.settings_meta_filler_include_recap_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_style
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_amber_pill
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_amber_pill_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_compact
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_compact_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_outline
+import nuvio.composeapp.generated.resources.settings_meta_filler_style_outline_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_both
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_both_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_filler_only
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_filler_only_description
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_hidden
+import nuvio.composeapp.generated.resources.settings_meta_filler_visibility_hidden_description
 import nuvio.composeapp.generated.resources.settings_meta_background_mode
 import nuvio.composeapp.generated.resources.settings_meta_background_mode_cinematic
 import nuvio.composeapp.generated.resources.settings_meta_background_mode_cinematic_description
@@ -214,6 +236,44 @@ internal fun LazyListScope.metaScreenSettingsContent(
                     isTablet = isTablet,
                     onCheckedChange = { MetaScreenSettingsRepository.setBlurUnwatchedEpisodes(it) },
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsChipRow(
+                    title = stringResource(Res.string.settings_meta_filler_visibility),
+                    description = stringResource(Res.string.settings_meta_filler_visibility_description),
+                    isTablet = isTablet,
+                    footer = stringResource(uiState.fillerBadgeVisibility.descriptionRes),
+                ) {
+                    AnimeFillerBadgeVisibility.entries.forEach { visibility ->
+                        Chip(
+                            label = stringResource(visibility.labelRes),
+                            selected = uiState.fillerBadgeVisibility == visibility,
+                            onClick = { MetaScreenSettingsRepository.setFillerBadgeVisibility(visibility) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = uiState.fillerBadgeVisibility != AnimeFillerBadgeVisibility.HIDDEN,
+                    enter = expandVertically(),
+                    exit = shrinkVertically(),
+                ) {
+                    Column {
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = stringResource(Res.string.settings_meta_filler_include_recap),
+                            description = stringResource(Res.string.settings_meta_filler_include_recap_description),
+                            checked = uiState.includeRecapAsFiller,
+                            isTablet = isTablet,
+                            onCheckedChange = MetaScreenSettingsRepository::setIncludeRecapAsFiller,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        AnimeFillerBadgeStyleSelector(
+                            isTablet = isTablet,
+                            selectedStyle = uiState.fillerBadgeStyle,
+                            showNonFillerPreview = uiState.fillerBadgeVisibility == AnimeFillerBadgeVisibility.FILLER_AND_NON_FILLER,
+                            onStyleSelected = MetaScreenSettingsRepository::setFillerBadgeStyle,
+                        )
+                    }
+                }
             }
         }
     }
@@ -549,6 +609,133 @@ private val MetaEpisodeCardStyle.descriptionRes: StringResource
     get() = when (this) {
         MetaEpisodeCardStyle.Horizontal -> Res.string.settings_meta_episode_style_horizontal_description
         MetaEpisodeCardStyle.List -> Res.string.settings_meta_episode_style_list_description
+    }
+
+@Composable
+private fun AnimeFillerBadgeStyleSelector(
+    isTablet: Boolean,
+    selectedStyle: AnimeFillerBadgeStyle,
+    showNonFillerPreview: Boolean,
+    onStyleSelected: (AnimeFillerBadgeStyle) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = if (isTablet) 18.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.settings_meta_filler_style),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = stringResource(Res.string.settings_meta_filler_style_description),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AnimeFillerBadgeStyle.entries.forEach { style ->
+                val selected = selectedStyle == style
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onStyleSelected(style) }),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(style.labelRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(style.descriptionRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                EpisodeFillerBadge(
+                                    isFiller = true,
+                                    style = style,
+                                    textSize = 11.sp,
+                                    radius = 5.dp,
+                                )
+                                if (showNonFillerPreview) {
+                                    EpisodeFillerBadge(
+                                        isFiller = false,
+                                        style = style,
+                                        textSize = 11.sp,
+                                        radius = 5.dp,
+                                    )
+                                }
+                            }
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(if (isTablet) 24.dp else 20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val AnimeFillerBadgeVisibility.labelRes: StringResource
+    get() = when (this) {
+        AnimeFillerBadgeVisibility.FILLER_ONLY -> Res.string.settings_meta_filler_visibility_filler_only
+        AnimeFillerBadgeVisibility.FILLER_AND_NON_FILLER -> Res.string.settings_meta_filler_visibility_both
+        AnimeFillerBadgeVisibility.HIDDEN -> Res.string.settings_meta_filler_visibility_hidden
+    }
+
+private val AnimeFillerBadgeVisibility.descriptionRes: StringResource
+    get() = when (this) {
+        AnimeFillerBadgeVisibility.FILLER_ONLY -> Res.string.settings_meta_filler_visibility_filler_only_description
+        AnimeFillerBadgeVisibility.FILLER_AND_NON_FILLER -> Res.string.settings_meta_filler_visibility_both_description
+        AnimeFillerBadgeVisibility.HIDDEN -> Res.string.settings_meta_filler_visibility_hidden_description
+    }
+
+private val AnimeFillerBadgeStyle.labelRes: StringResource
+    get() = when (this) {
+        AnimeFillerBadgeStyle.AMBER_PILL -> Res.string.settings_meta_filler_style_amber_pill
+        AnimeFillerBadgeStyle.OUTLINE -> Res.string.settings_meta_filler_style_outline
+        AnimeFillerBadgeStyle.COMPACT -> Res.string.settings_meta_filler_style_compact
+    }
+
+private val AnimeFillerBadgeStyle.descriptionRes: StringResource
+    get() = when (this) {
+        AnimeFillerBadgeStyle.AMBER_PILL -> Res.string.settings_meta_filler_style_amber_pill_description
+        AnimeFillerBadgeStyle.OUTLINE -> Res.string.settings_meta_filler_style_outline_description
+        AnimeFillerBadgeStyle.COMPACT -> Res.string.settings_meta_filler_style_compact_description
     }
 
 private val MetaScreenSectionKey.titleRes: StringResource
