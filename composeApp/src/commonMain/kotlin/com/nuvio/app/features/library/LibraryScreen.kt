@@ -419,10 +419,10 @@ fun LibraryScreen(
                         )
                         val savedSourceLabel = when (uiState.sourceMode) {
                             LibrarySourceMode.LOCAL -> stringResource(Res.string.library_source_saved)
-                            LibrarySourceMode.TRAKT -> stringResource(Res.string.tracking_provider_trakt)
-                            LibrarySourceMode.SIMKL -> stringResource(Res.string.tracking_provider_simkl)
-                            LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_title)
-                            LibrarySourceMode.ANILIST -> stringResource(Res.string.tracking_provider_anilist)
+                            LibrarySourceMode.TRAKT -> stringResource(Res.string.library_source_trakt)
+                            LibrarySourceMode.SIMKL -> stringResource(Res.string.library_source_simkl)
+                            LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_source_mdblist)
+                            LibrarySourceMode.ANILIST -> stringResource(Res.string.library_source_anilist)
                         }
                         LibrarySourceSwitch(
                             savedLabel = savedSourceLabel,

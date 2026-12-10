@@ -2658,6 +2658,10 @@
     <string name="meta_section_related_series_title">Related Series</string>
     <string name="meta_section_related_series_description">Related seasons, sequels, and spin-offs.</string>
     <string name="episode_resume_at">%1$s / %2$s</string>
+    <string name="library_source_trakt">Trakt</string>
+    <string name="library_source_simkl">Simkl</string>
+    <string name="library_source_mdblist">MDBList</string>
+    <string name="library_source_anilist">AniList</string>
     <string name="library_status_paused">Paused</string>
     <string name="library_status_rewatching">Rewatching</string>
     <string name="library_anilist_category_empty">Nothing in %1$s yet</string>
