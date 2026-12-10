@@ -242,6 +242,16 @@ internal class PlayerScreenRuntime(
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null
+    var pcEnhanceActive by mutableStateOf(false)
+    var pcEnhanceLoading by mutableStateOf(false)
+    var pcEnhanceSessionId by mutableStateOf<String?>(null)
+    var pcEnhanceBaseUrl by mutableStateOf<String?>(null)
+    var pcEnhanceJob by mutableStateOf<Job?>(null)
+    var pcOriginalDirectUrl by mutableStateOf<String?>(null)
+    var pcOriginalHeaders by mutableStateOf<Map<String, String>>(emptyMap())
+    var pcOriginalStreamType by mutableStateOf<String?>(null)
+    var pcEnhancePendingAutoStart by mutableStateOf(false)
+    var pcAutoEnhanceTriedForUrl by mutableStateOf<String?>(null)
 
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)

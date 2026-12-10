@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
@@ -64,6 +65,9 @@ internal fun PlayerToolbar(
     modifier: Modifier = Modifier,
     onPartyClick: (() -> Unit)? = null,
     partyActive: Boolean = false,
+    onPcEnhanceClick: (() -> Unit)? = null,
+    pcEnhanceActive: Boolean = false,
+    pcEnhanceLoading: Boolean = false,
     onSwitchEngineClick: (() -> Unit)? = null,
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -81,6 +85,18 @@ internal fun PlayerToolbar(
                 icon = Icons.Rounded.Groups,
                 onClick = onPartyClick,
                 tint = if (partyActive) MaterialTheme.colorScheme.primary else Color.White,
+            )
+        }
+        if (onPcEnhanceClick != null) {
+            PlayerAction(
+                description = stringResource(Res.string.player_pc_enhance_action),
+                icon = Icons.Rounded.AutoAwesome,
+                onClick = onPcEnhanceClick,
+                tint = when {
+                    pcEnhanceActive -> MaterialTheme.colorScheme.primary
+                    pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    else -> Color.White
+                },
             )
         }
         PlayerAction(

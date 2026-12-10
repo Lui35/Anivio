@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
@@ -109,6 +110,9 @@ internal fun PlayerControlsShell(
     onBack: () -> Unit,
     onPartyClick: (() -> Unit)? = null,
     partyActive: Boolean = false,
+    onPcEnhanceClick: (() -> Unit)? = null,
+    pcEnhanceActive: Boolean = false,
+    pcEnhanceLoading: Boolean = false,
     onTogglePlayback: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
@@ -153,6 +157,9 @@ internal fun PlayerControlsShell(
             onLockToggle = onLockToggle,
             onPartyClick = onPartyClick,
             partyActive = partyActive,
+            onPcEnhanceClick = onPcEnhanceClick,
+            pcEnhanceActive = pcEnhanceActive,
+            pcEnhanceLoading = pcEnhanceLoading,
             onNextEpisodeClick = onNextEpisodeClick,
             onTogglePlayback = onTogglePlayback,
             onSeekBack = onSeekBack,
@@ -243,6 +250,9 @@ internal fun PlayerControlsShell(
                     onOpenInExternalPlayer = onOpenInExternalPlayer,
                     onPartyClick = onPartyClick,
                     partyActive = partyActive,
+                    onPcEnhanceClick = onPcEnhanceClick,
+                    pcEnhanceActive = pcEnhanceActive,
+                    pcEnhanceLoading = pcEnhanceLoading,
                     onBack = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -262,6 +272,9 @@ internal fun PlayerControlsShell(
                         onBack = onBack,
                         onPartyClick = onPartyClick,
                         partyActive = partyActive,
+                        onPcEnhanceClick = onPcEnhanceClick,
+                        pcEnhanceActive = pcEnhanceActive,
+                        pcEnhanceLoading = pcEnhanceLoading,
                         onSwitchEngineClick = onSwitchEngineClick,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -405,6 +418,9 @@ private fun PlayerHeader(
     onOpenInExternalPlayer: (() -> Unit)?,
     onPartyClick: (() -> Unit)?,
     partyActive: Boolean,
+    onPcEnhanceClick: (() -> Unit)? = null,
+    pcEnhanceActive: Boolean = false,
+    pcEnhanceLoading: Boolean = false,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -522,6 +538,20 @@ private fun PlayerHeader(
                             iconSize = metrics.headerIconSize,
                             onClick = onPartyClick,
                             tint = if (partyActive) MaterialTheme.colorScheme.primary else Color.White,
+                        )
+                    }
+                    if (onPcEnhanceClick != null) {
+                        PlayerHeaderIconButton(
+                            icon = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(Res.string.player_pc_enhance_action),
+                            buttonSize = metrics.headerIconSize + 16.dp,
+                            iconSize = metrics.headerIconSize,
+                            onClick = onPcEnhanceClick,
+                            tint = when {
+                                pcEnhanceActive -> MaterialTheme.colorScheme.primary
+                                pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                else -> Color.White
+                            },
                         )
                     }
                     PlayerHeaderIconButton(

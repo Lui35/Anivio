@@ -25,6 +25,7 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.p2p.P2pStreamingState
+import com.nuvio.app.features.pccompanion.PcCompanionRepository
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.player.skip.SkipIntroRepository
@@ -82,6 +83,35 @@ private fun rememberNetworkCondition(): NetworkCondition {
 @Composable
 internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     val networkCondition = rememberNetworkCondition()
+    val pcCompanionUiState by remember {
+        PcCompanionRepository.ensureLoaded()
+        PcCompanionRepository.uiState
+    }.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        activeSourceUrl,
+        pcCompanionUiState.autoEnhanceAnime,
+        pcCompanionUiState.isPaired,
+        playerMeta?.genres,
+        activeTorrentInfoHash,
+        pcEnhancePendingAutoStart,
+    ) {
+        val url = activeSourceUrl
+        if (url.isPcCompanionPlaylistUrl()) return@LaunchedEffect
+        if (pcEnhanceActive || pcEnhanceLoading) return@LaunchedEffect
+        if (!isPcEnhanceEligible(pcCompanionUiState)) return@LaunchedEffect
+        val shouldAutoStart = pcEnhancePendingAutoStart ||
+            (pcCompanionUiState.autoEnhanceAnime && isLikelyAnimeContent() && pcAutoEnhanceTriedForUrl != url)
+        if (!shouldAutoStart) return@LaunchedEffect
+        pcAutoEnhanceTriedForUrl = url
+        pcEnhancePendingAutoStart = false
+        startPcEnhanceSessionForUrl(
+            sourceUrl = url,
+            sourceHeaders = activeSourceHeaders,
+            sourceStreamType = activeStreamType,
+            silentOnFailure = true,
+        )
+    }
     val currentFeedback = liveGestureFeedback ?: gestureFeedback
     LaunchedEffect(currentFeedback) {
         if (currentFeedback != null) {
@@ -485,6 +515,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
                 PlayerLaunchStore.markExited(launchId)
             }
             playerController?.clearNowPlayingInfo()
+            closeActivePcEnhanceSession(clearOriginalState = true)
             P2pStreamingEngine.shutdown()
             cancelNextEpisodePreload()
             PlayerStreamsRepository.clearAll()

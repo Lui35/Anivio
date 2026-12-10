@@ -245,6 +245,10 @@ fun SettingsScreen(
             EpisodeReleaseNotificationsRepository.ensureLoaded()
             EpisodeReleaseNotificationsRepository.uiState
         }.collectAsStateWithLifecycle()
+        val pcCompanionUiState by remember {
+            PcCompanionRepository.ensureLoaded()
+            PcCompanionRepository.uiState
+        }.collectAsStateWithLifecycle()
         val profileSettingsState by remember {
             ProfileRepository.state
         }.collectAsStateWithLifecycle()
@@ -806,6 +810,10 @@ private fun MobileSettingsScreen(
                     mdbListConnected = mdbListConnected,
                     onCommentsEnabledChange = TraktCommentsSettings::setEnabled,
                 )
+                SettingsPage.PcCompanion -> pcCompanionSettingsContent(
+                    isTablet = false,
+                    uiState = pcCompanionUiState,
+                )
             }
         }
     }
@@ -1223,6 +1231,10 @@ private fun TabletSettingsScreen(
                         commentsEnabled = traktCommentsEnabled,
                         mdbListConnected = mdbListConnected,
                         onCommentsEnabledChange = TraktCommentsSettings::setEnabled,
+                    )
+                    SettingsPage.PcCompanion -> pcCompanionSettingsContent(
+                        isTablet = true,
+                        uiState = pcCompanionUiState,
                     )
                 }
             }

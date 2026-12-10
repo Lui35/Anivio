@@ -257,6 +257,8 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     flushWatchProgress()
     stopActiveP2pStream()
+    pcEnhancePendingAutoStart = false
+    closeActivePcEnhanceSession(clearOriginalState = true)
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     saveP2pStreamForReuse(
@@ -308,6 +310,8 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
     resetEpisodePanelAndNextEpisodeState()
     flushWatchProgress()
     stopActiveP2pStream()
+    pcEnhancePendingAutoStart = false
+    closeActivePcEnhanceSession(clearOriginalState = true)
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     val epVideoId = episode.id
@@ -379,6 +383,10 @@ internal fun PlayerScreenRuntime.switchToSource(
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     flushWatchProgress()
     stopActiveP2pStream()
+    val keepPcEnhance = pcEnhanceActive
+    closeActivePcEnhanceSession(clearOriginalState = true)
+    pcEnhancePendingAutoStart = keepPcEnhance
+    pcAutoEnhanceTriedForUrl = null
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     val currentVideoId = activeVideoId
@@ -479,6 +487,10 @@ internal fun PlayerScreenRuntime.switchToEpisodeStream(
     resetEpisodePanelAndNextEpisodeState()
     flushWatchProgress()
     stopActiveP2pStream()
+    val keepPcEnhance = pcEnhanceActive
+    closeActivePcEnhanceSession(clearOriginalState = true)
+    pcEnhancePendingAutoStart = keepPcEnhance
+    pcAutoEnhanceTriedForUrl = null
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     val epVideoId = episode.id
@@ -507,6 +519,8 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     resetEpisodePanelAndNextEpisodeState()
     flushWatchProgress()
     stopActiveP2pStream()
+    pcEnhancePendingAutoStart = false
+    closeActivePcEnhanceSession(clearOriginalState = true)
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
 

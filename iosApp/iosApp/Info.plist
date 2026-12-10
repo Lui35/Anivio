@@ -55,6 +55,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Nuvio connects to media servers on your local network.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Anivio uses the camera to scan your PC pairing QR code.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

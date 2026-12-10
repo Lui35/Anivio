@@ -1,0 +1,192 @@
+package com.nuvio.app.features.pccompanion
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.random.Random
+
+object PcCompanionRepository {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _uiState = MutableStateFlow(PcCompanionUiState())
+    val uiState: StateFlow<PcCompanionUiState> = _uiState.asStateFlow()
+
+    private var hasLoaded = false
+
+    fun ensureLoaded() {
+        if (hasLoaded) return
+        hasLoaded = true
+        val raw = PcCompanionStorage.loadPayload() ?: return
+        runCatching {
+            val loaded = json.decodeFromString<PcCompanionUiState>(raw)
+            _uiState.value = loaded.copy(isTestingConnection = false)
+        }
+    }
+
+    fun snapshot(): PcCompanionUiState {
+        ensureLoaded()
+        return _uiState.value
+    }
+
+    fun effectiveBitrateKbps(state: PcCompanionUiState = snapshot()): Int = when (state.bitrate) {
+        PcCompanionBitrateOption.AUTO -> {
+            val recommended = state.lastTestResult?.recommendedBitrate
+            when (recommended) {
+                PcCompanionBitrateOption.HIGH_24 -> 24_000
+                PcCompanionBitrateOption.HOTSPOT_8 -> 8_000
+                else -> 14_000
+            }
+        }
+        else -> state.bitrate.kbps
+    }
+
+    suspend fun pairFromRawInput(
+        rawInput: String,
+        deviceName: String = "iPhone",
+    ): Result<String> {
+        ensureLoaded()
+        val parsed = parsePcCompanionPairingInput(rawInput)
+            ?: return Result.failure(IllegalArgumentException("Invalid QR code or PC address."))
+        val current = _uiState.value
+        val deviceId = current.deviceId.takeIf { it.isNotBlank() } ?: generateDeviceId()
+
+        if (parsed.token.isBlank()) {
+            // Manual IP/URL update while already paired, or prompt user if no token yet.
+            if (current.deviceToken.isBlank()) {
+                return Result.failure(IllegalArgumentException("Scan the QR code on your PC or paste the full anivio-pc:// pairing link."))
+            }
+            val merged = (parsed.endpoints + current.endpoints).distinct()
+            updateAndPersist { it.copy(endpoints = merged) }
+            return Result.success("Added endpoint ${parsed.endpoints.first()}.")
+        }
+
+        val paired = PcCompanionClient.pair(parsed, deviceId = deviceId, deviceName = deviceName)
+            ?: return Result.failure(IllegalStateException("Could not reach your PC. Make sure you're on the same Wi-Fi or Windows Hotspot."))
+        val (resolvedPairing, reachableUrl) = paired
+        updateAndPersist { prev ->
+            prev.copy(
+                serverId = resolvedPairing.serverId,
+                serverName = resolvedPairing.serverName,
+                deviceId = deviceId,
+                deviceToken = resolvedPairing.token,
+                endpoints = resolvedPairing.endpoints,
+                lastReachableUrl = reachableUrl,
+                lastTestResult = null,
+            )
+        }
+        return Result.success("Paired with ${resolvedPairing.serverName}.")
+    }
+
+    fun updateDiscoveredEndpoints(
+        reachableUrl: String,
+        serverName: String,
+        endpoints: List<String>,
+    ) {
+        updateAndPersist { prev ->
+            prev.copy(
+                serverName = serverName.ifBlank { prev.serverName },
+                lastReachableUrl = reachableUrl,
+                endpoints = (listOf(reachableUrl) + endpoints).distinct(),
+            )
+        }
+    }
+
+    fun addManualEndpoint(rawHostOrUrl: String): Boolean {
+        val url = normalizeCompanionEndpoint(rawHostOrUrl)
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        updateAndPersist { prev ->
+            prev.copy(endpoints = (listOf(url) + prev.endpoints).distinct())
+        }
+        return true
+    }
+
+    fun testConnection() {
+        ensureLoaded()
+        val state = _uiState.value
+        if (state.isTestingConnection) return
+        _uiState.update { it.copy(isTestingConnection = true) }
+        scope.launch {
+            val result = PcCompanionClient.testConnectionAndSpeed(
+                endpoints = state.endpoints,
+                token = state.deviceToken,
+                preferredUrl = state.lastReachableUrl,
+            )
+            _uiState.update { current ->
+                current.copy(
+                    isTestingConnection = false,
+                    lastReachableUrl = result.reachableUrl ?: current.lastReachableUrl,
+                    lastTestResult = result,
+                )
+            }
+            persist()
+        }
+    }
+
+    fun applyRecommendedFromTest() {
+        val result = _uiState.value.lastTestResult ?: return
+        updateAndPersist { prev ->
+            prev.copy(
+                preset = result.recommendedPreset,
+                resolution = result.recommendedResolution,
+                bitrate = result.recommendedBitrate,
+            )
+        }
+    }
+
+    fun setPreset(preset: PcCompanionPreset) {
+        updateAndPersist { it.copy(preset = preset) }
+    }
+
+    fun setResolution(resolution: PcCompanionResolution) {
+        updateAndPersist { it.copy(resolution = resolution) }
+    }
+
+    fun setBitrate(bitrate: PcCompanionBitrateOption) {
+        updateAndPersist { it.copy(bitrate = bitrate) }
+    }
+
+    fun setAutoEnhanceAnime(enabled: Boolean) {
+        updateAndPersist { it.copy(autoEnhanceAnime = enabled) }
+    }
+
+    fun unpair() {
+        _uiState.value = PcCompanionUiState()
+        PcCompanionStorage.savePayload(null)
+    }
+
+    fun closeSessionAsync(baseUrl: String, sessionId: String) {
+        val token = _uiState.value.deviceToken
+        if (baseUrl.isBlank() || sessionId.isBlank() || token.isBlank()) return
+        scope.launch {
+            PcCompanionClient.closeSession(baseUrl = baseUrl, token = token, sessionId = sessionId)
+        }
+    }
+
+    private fun updateAndPersist(transform: (PcCompanionUiState) -> PcCompanionUiState) {
+        ensureLoaded()
+        _uiState.update(transform)
+        persist()
+    }
+
+    private fun persist() {
+        val toSave = _uiState.value.copy(isTestingConnection = false)
+        PcCompanionStorage.savePayload(json.encodeToString(toSave))
+    }
+
+    private fun generateDeviceId(): String {
+        val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+        return buildString(16) {
+            repeat(16) { append(chars[Random.nextInt(chars.length)]) }
+        }
+    }
+}

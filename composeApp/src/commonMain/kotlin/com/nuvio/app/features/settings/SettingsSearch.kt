@@ -276,6 +276,12 @@ internal fun settingsSearchEntries(
         description = stringResource(Res.string.compose_settings_root_integrations_description),
     )
     addPage(
+        page = SettingsPage.PcCompanion,
+        key = "pc-companion",
+        title = stringResource(Res.string.compose_settings_page_pc_companion),
+        description = stringResource(Res.string.compose_settings_root_pc_companion_description),
+    )
+    addPage(
         page = SettingsPage.Notifications,
         key = "notifications",
         title = notificationsPage,
