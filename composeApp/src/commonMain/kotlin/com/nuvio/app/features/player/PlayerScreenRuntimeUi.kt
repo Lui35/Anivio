@@ -58,11 +58,6 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val isInPip = rememberIsInPictureInPicture()
     val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
     val isEpisode = activeSeasonNumber != null && activeEpisodeNumber != null
-    val pcCompanionUiState by remember {
-        PcCompanionRepository.ensureLoaded()
-        PcCompanionRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val pcEnhanceEligible = isPcEnhanceEligible(pcCompanionUiState)
     val currentGestureFeedback = liveGestureFeedback ?: gestureFeedback
     val isP2pPlaybackActive = activeTorrentInfoHash != null
     val p2pConnecting = p2pStreamingState as? P2pStreamingState.Connecting
@@ -382,6 +377,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     val isInPip = rememberIsInPictureInPicture()
     val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val partyActive = partyState.party != null
+    val pcCompanionUiState by remember {
+        PcCompanionRepository.ensureLoaded()
+        PcCompanionRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val pcEnhanceEligible = isPcEnhanceEligible(pcCompanionUiState)
     val playerBadges = rememberPlayerBadges()
     LaunchedEffect(folded) {
         if (folded) {

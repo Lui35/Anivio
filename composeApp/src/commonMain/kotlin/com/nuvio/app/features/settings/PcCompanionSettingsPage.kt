@@ -49,7 +49,7 @@ import com.nuvio.app.features.pccompanion.PcCompanionResolution
 import com.nuvio.app.features.pccompanion.PcCompanionUiState
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.compose_cancel
+import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.settings_pc_companion_apply_recommended
 import nuvio.composeapp.generated.resources.settings_pc_companion_auto_enhance_description
 import nuvio.composeapp.generated.resources.settings_pc_companion_auto_enhance_title
@@ -138,7 +138,7 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                 },
                 dismissButton = {
                     TextButton(onClick = { showManualDialog = false }) {
-                        Text(stringResource(Res.string.compose_cancel))
+                        Text(stringResource(Res.string.action_cancel))
                     }
                 },
             )
