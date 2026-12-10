@@ -81,6 +81,8 @@ import nuvio.composeapp.generated.resources.settings_meta_collection
 import nuvio.composeapp.generated.resources.settings_meta_collection_description
 import nuvio.composeapp.generated.resources.settings_meta_comments
 import nuvio.composeapp.generated.resources.settings_meta_comments_description
+import nuvio.composeapp.generated.resources.settings_meta_related_series
+import nuvio.composeapp.generated.resources.settings_meta_related_series_description
 import nuvio.composeapp.generated.resources.settings_meta_details
 import nuvio.composeapp.generated.resources.settings_meta_details_description
 import nuvio.composeapp.generated.resources.settings_meta_hero_trailer_playback
