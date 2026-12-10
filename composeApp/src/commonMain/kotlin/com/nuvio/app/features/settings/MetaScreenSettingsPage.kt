@@ -746,6 +746,7 @@ private val MetaScreenSectionKey.titleRes: StringResource
         MetaScreenSectionKey.CAST -> Res.string.settings_meta_cast
         MetaScreenSectionKey.COMMENTS -> Res.string.settings_meta_comments
         MetaScreenSectionKey.TRAILERS -> Res.string.settings_meta_trailers
+        MetaScreenSectionKey.RELATED_SERIES -> Res.string.settings_meta_related_series
         MetaScreenSectionKey.EPISODES -> Res.string.settings_meta_episodes
         MetaScreenSectionKey.DETAILS -> Res.string.settings_meta_details
         MetaScreenSectionKey.COLLECTION -> Res.string.settings_meta_collection
@@ -760,6 +761,7 @@ private val MetaScreenSectionKey.descriptionRes: StringResource
         MetaScreenSectionKey.CAST -> Res.string.settings_meta_cast_description
         MetaScreenSectionKey.COMMENTS -> Res.string.settings_meta_comments_description
         MetaScreenSectionKey.TRAILERS -> Res.string.settings_meta_trailers_description
+        MetaScreenSectionKey.RELATED_SERIES -> Res.string.settings_meta_related_series_description
         MetaScreenSectionKey.EPISODES -> Res.string.settings_meta_episodes_description
         MetaScreenSectionKey.DETAILS -> Res.string.settings_meta_details_description
         MetaScreenSectionKey.COLLECTION -> Res.string.settings_meta_collection_description

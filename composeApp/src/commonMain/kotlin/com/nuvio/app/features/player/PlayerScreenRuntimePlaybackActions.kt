@@ -12,9 +12,13 @@ import com.nuvio.app.features.tracking.TrackingScrobbleCoordinator
 import com.nuvio.app.features.tracking.TrackingScrobbleEvent
 import com.nuvio.app.features.tracking.buildTrackingMediaReference
 import com.nuvio.app.features.watchprogress.WatchProgressClock
+import com.nuvio.app.features.watchprogress.WatchProgressCompletionPercentThreshold
 import com.nuvio.app.features.watchprogress.WatchProgressPlaybackSession
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
+import com.nuvio.app.features.watchprogress.isWatchProgressComplete
+import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
+import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -307,18 +311,55 @@ private fun PlayerScreenRuntime.emitTrackingScrobbleTerminal(
     scrobbleStartRequestGeneration += 1L
 }
 
+internal fun hasReachedEpisodeEndingOrThreshold(
+    positionMs: Long,
+    durationMs: Long,
+    isEnded: Boolean,
+    skipIntervals: List<SkipInterval>,
+): Boolean {
+    if (isWatchProgressComplete(positionMs = positionMs, durationMs = durationMs, isEnded = isEnded)) {
+        return true
+    }
+    if (durationMs <= 0L || isShortPlaceholderDuration(durationMs)) return false
+    if (positionMs < durationMs / 2L) return false
+    val positionSeconds = positionMs.toDouble() / 1_000.0
+    return skipIntervals.any { interval ->
+        interval.type.trim().lowercase() in PlayerNextEpisodeRules.OUTRO_SEGMENT_TYPES &&
+            interval.startTime.isFinite() &&
+            interval.startTime > 0.0 &&
+            positionSeconds >= interval.startTime
+    }
+}
+
+internal fun PlayerScreenRuntime.isCurrentPlaybackAtEndingOrComplete(): Boolean {
+    if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading) return false
+    if (isShortPlaceholderDuration(playbackSnapshot.durationMs)) return false
+    return hasReachedEpisodeEndingOrThreshold(
+        positionMs = playbackSnapshot.positionMs,
+        durationMs = playbackSnapshot.durationMs,
+        isEnded = playbackSnapshot.isEnded,
+        skipIntervals = skipIntervals,
+    )
+}
+
 internal fun PlayerScreenRuntime.emitStopScrobbleForCurrentProgress() {
     if (isShortPlaceholderDuration(playbackSnapshot.durationMs)) return
-    val progressPercent = currentPlaybackProgressPercent()
+    val endingComplete = isCurrentPlaybackAtEndingOrComplete()
+    val rawProgressPercent = currentPlaybackProgressPercent()
+    val progressPercent = if (endingComplete) {
+        maxOf(rawProgressPercent, WatchProgressCompletionPercentThreshold)
+    } else {
+        rawProgressPercent
+    }
     if (!shouldSendStopScrobble(hasRequestedScrobbleStartForCurrentItem, progressPercent)) {
         return
     }
-    if (progressPercent < 80f) {
+    if (!endingComplete && progressPercent < 80f) {
         emitTrackingScrobbleStop(progressPercent)
         return
     }
 
-    if (progressPercent >= 80f && !hasSentCompletionScrobbleForCurrentItem) {
+    if ((endingComplete || progressPercent >= 80f) && !hasSentCompletionScrobbleForCurrentItem) {
         hasSentCompletionScrobbleForCurrentItem = true
         emitTrackingScrobbleStop(progressPercent)
     }
@@ -424,6 +465,7 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
     WatchProgressRepository.flushPlaybackProgress(
         session = playbackSession,
         snapshot = playbackSnapshot,
+        forceCompleted = isCurrentPlaybackAtEndingOrComplete(),
     )
 }
 
@@ -489,6 +531,7 @@ internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
         session = playbackSession,
         snapshot = playbackSnapshot,
         syncRemote = false,
+        forceCompleted = isCurrentPlaybackAtEndingOrComplete(),
     )
 }
 

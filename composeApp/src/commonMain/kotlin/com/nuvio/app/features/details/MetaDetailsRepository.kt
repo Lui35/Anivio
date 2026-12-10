@@ -8,8 +8,14 @@ import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
 import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.features.addons.supportsResource
+import com.nuvio.app.features.anilist.AniListApi
+import com.nuvio.app.features.anilist.AniListAuth
 import com.nuvio.app.features.anilist.AniListIds
+import com.nuvio.app.features.anilist.AniListRelatedMedia
+import com.nuvio.app.features.anilist.formatAniListRelationLabel
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
+import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.mdblist.MdbListMetadataService
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
@@ -181,6 +187,19 @@ object MetaDetailsRepository {
                 return@launch
             }
 
+            val aniListMeta = tryFetchAniListFallbackMeta(id = id)
+            if (aniListMeta != null) {
+                publishLoadedMeta(
+                    requestKey = requestKey,
+                    meta = aniListMeta,
+                    fallbackItemId = id,
+                    fallbackItemType = type,
+                    mdbListSettings = mdbListSettings,
+                    metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
+                )
+                return@launch
+            }
+
             _uiState.value = MetaDetailsUiState(
                 errorMessage = getString(Res.string.details_load_failed_all_addons),
             )
@@ -233,6 +252,10 @@ object MetaDetailsRepository {
         }
 
         return tryFetchTmdbFallbackMeta(type = type, id = id)?.also { result ->
+            if (cacheResult) {
+                cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = result)
+            }
+        } ?: tryFetchAniListFallbackMeta(id = id)?.also { result ->
             if (cacheResult) {
                 cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = result)
             }
@@ -447,8 +470,12 @@ object MetaDetailsRepository {
                 settings = settings,
             )
         } ?: meta
-        val enrichedMeta = applyMoreLikeThisSource(
+        val relatedEnrichedMeta = applyAniListRelatedSeries(
             meta = mdbListEnrichedMeta,
+            fallbackItemId = fallbackItemId,
+        )
+        val enrichedMeta = applyMoreLikeThisSource(
+            meta = relatedEnrichedMeta,
             fallbackItemId = fallbackItemId,
             fallbackItemType = fallbackItemType,
         )
@@ -548,8 +575,67 @@ object MetaDetailsRepository {
         settings: com.nuvio.app.features.mdblist.MdbListSettings,
     ): Boolean {
         if (shouldFetchMdbListOnMetaScreen(meta, fallbackItemId, settings)) return true
+        if (hasAniListRelationCandidate(meta, fallbackItemId)) return true
         return shouldApplyMoreLikeThisSource(meta)
     }
+
+    private suspend fun tryFetchAniListFallbackMeta(id: String): MetaDetails? {
+        if (!id.isAnimeCatalogId()) return null
+        val aniListId = AniListIds.resolve(id)?.aniList ?: return null
+        val token = runCatching { AniListAuth.account()?.session?.token }.getOrNull()
+        val (media, related) = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+            runCatching { AniListApi.mediaWithRelations(token = token, id = aniListId) }.getOrNull()
+        } ?: return null
+        return MetaDetails(
+            id = media.idKey,
+            type = media.contentType,
+            name = media.name,
+            poster = media.coverImage?.large,
+            background = media.bannerImage ?: media.coverImage?.large,
+            description = media.description?.replace(Regex("<[^>]+>"), "")?.trim()?.takeIf { it.isNotBlank() },
+            releaseInfo = media.seasonYear?.toString(),
+            status = media.status,
+            genres = media.genres,
+            relatedSeries = related.map { it.toMetaPreview() },
+        )
+    }
+
+    private suspend fun applyAniListRelatedSeries(
+        meta: MetaDetails,
+        fallbackItemId: String,
+    ): MetaDetails {
+        if (meta.relatedSeries.isNotEmpty() || !hasAniListRelationCandidate(meta, fallbackItemId)) {
+            return meta
+        }
+        val candidateId = listOf(fallbackItemId, meta.id).firstOrNull { it.isAnimeCatalogId() } ?: return meta
+        val aniListId = AniListIds.resolve(candidateId)?.aniList ?: return meta
+        val token = runCatching { AniListAuth.account()?.session?.token }.getOrNull()
+        val related = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+            runCatching { AniListApi.mediaWithRelations(token = token, id = aniListId).second }
+                .onFailure { error -> log.w { "Failed to load AniList related series for ${meta.id}: ${error.message}" } }
+                .getOrNull()
+        }.orEmpty()
+        return if (related.isEmpty()) meta else meta.copy(relatedSeries = related.map { it.toMetaPreview() })
+    }
+
+    private fun hasAniListRelationCandidate(meta: MetaDetails, fallbackItemId: String): Boolean =
+        meta.relatedSeries.isEmpty() && (fallbackItemId.isAnimeCatalogId() || meta.id.isAnimeCatalogId())
+
+    private fun String.isAnimeCatalogId(): Boolean =
+        substringBefore(':').lowercase() in setOf("anilist", "kitsu", "mal", "anidb")
+
+    private fun AniListRelatedMedia.toMetaPreview(): MetaPreview = MetaPreview(
+        id = media.idKey,
+        type = media.contentType,
+        name = media.name,
+        poster = media.coverImage?.large,
+        banner = media.bannerImage,
+        releaseInfo = listOfNotNull(
+            formatAniListRelationLabel(relationType, media.format),
+            media.seasonYear?.toString(),
+        ).joinToString(" · ").ifBlank { null },
+        posterShape = PosterShape.Poster,
+    )
 
     private fun shouldApplyMoreLikeThisSource(meta: MetaDetails): Boolean {
         TrackingSettingsRepository.ensureLoaded()

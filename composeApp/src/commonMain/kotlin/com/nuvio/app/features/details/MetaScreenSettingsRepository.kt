@@ -20,6 +20,7 @@ enum class MetaScreenSectionKey {
     CAST,
     COMMENTS,
     TRAILERS,
+    RELATED_SERIES,
     EPISODES,
     DETAILS,
     COLLECTION,
@@ -220,6 +221,11 @@ object MetaScreenSettingsRepository {
             key = MetaScreenSectionKey.TRAILERS,
             titleRes = Res.string.settings_meta_trailers,
             descriptionRes = Res.string.meta_section_trailers_description,
+        ),
+        MetaScreenSectionDefinition(
+            key = MetaScreenSectionKey.RELATED_SERIES,
+            titleRes = Res.string.meta_section_related_series_title,
+            descriptionRes = Res.string.meta_section_related_series_description,
         ),
         MetaScreenSectionDefinition(
             key = MetaScreenSectionKey.EPISODES,
@@ -514,16 +520,23 @@ object MetaScreenSettingsRepository {
 
     private fun normalizePreferences() {
         val normalized = mutableMapOf<MetaScreenSectionKey, StoredMetaScreenSectionPreference>()
-        definitions.sortedBy { definition -> preferences[definition.key]?.order ?: Int.MAX_VALUE }
-            .forEachIndexed { index, definition ->
-                val stored = preferences[definition.key]
-                normalized[definition.key] = StoredMetaScreenSectionPreference(
-                    key = definition.key.name,
-                    enabled = stored?.enabled ?: true,
-                    order = index,
-                    tabGroup = stored?.tabGroup,
-                )
-            }
+        val episodesOrder = preferences[MetaScreenSectionKey.EPISODES]?.order
+        definitions.sortedBy { definition ->
+            preferences[definition.key]?.order?.times(2)
+                ?: if (definition.key == MetaScreenSectionKey.RELATED_SERIES && episodesOrder != null) {
+                    (episodesOrder * 2) - 1
+                } else {
+                    Int.MAX_VALUE
+                }
+        }.forEachIndexed { index, definition ->
+            val stored = preferences[definition.key]
+            normalized[definition.key] = StoredMetaScreenSectionPreference(
+                key = definition.key.name,
+                enabled = stored?.enabled ?: true,
+                order = index,
+                tabGroup = stored?.tabGroup,
+            )
+        }
         preferences = normalized
     }
 

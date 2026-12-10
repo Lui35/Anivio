@@ -1037,11 +1037,26 @@ object WatchedRepository {
         isEpisodeCompleted: (MetaVideo) -> Boolean,
     ): Boolean {
         if (!meta.type.isSeriesLikeWatchedType()) return false
+        if (isOngoingSeriesStatus(meta.status)) return false
 
         ensureLoaded()
         return meta.hasWatchedAllMainSeasonEpisodes(todayIsoDate) { episode ->
             isEpisodeWatched(episode) || isEpisodeCompleted(episode)
         }
+    }
+
+    private fun isOngoingSeriesStatus(status: String?): Boolean {
+        val normalized = status?.trim()?.lowercase()?.replace('_', ' ') ?: return false
+        return normalized in setOf(
+            "continuing",
+            "releasing",
+            "returning series",
+            "ongoing",
+            "hiatus",
+            "in production",
+            "not yet aired",
+            "not yet released",
+        )
     }
 
     fun updateFullyWatchedSeries(

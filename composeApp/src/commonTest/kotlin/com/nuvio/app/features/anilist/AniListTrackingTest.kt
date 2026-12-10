@@ -1,10 +1,16 @@
 package com.nuvio.app.features.anilist
 
+import com.nuvio.app.features.details.components.formatEpisodeResumeProgress
+import com.nuvio.app.features.player.hasReachedEpisodeEndingOrThreshold
+import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.tracking.buildTrackingMediaReference
+import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AniListTrackingTest {
     @Test
@@ -68,5 +74,113 @@ class AniListTrackingTest {
         assertNull(aniListProgressAfterWatch(12, 24, 25, watched = true))
         assertEquals(9, aniListProgressAfterRemoval(12, setOf(10, 11, 12)))
         assertNull(aniListProgressAfterRemoval(12, setOf(3, 11, 12)))
+    }
+
+    @Test
+    fun autoCompletesFinishedSeriesOnlyWhenTotalIsReachedAndSeriesNotOngoing() {
+        assertEquals(
+            AniListStatus.COMPLETED,
+            resolveAniListWatchedStatus(
+                currentStatus = AniListStatus.CURRENT,
+                progress = 170,
+                total = 170,
+                watched = true,
+                allowsAutoCompletion = true,
+            ),
+        )
+        assertEquals(
+            AniListStatus.CURRENT,
+            resolveAniListWatchedStatus(
+                currentStatus = AniListStatus.CURRENT,
+                progress = 12,
+                total = 12,
+                watched = true,
+                allowsAutoCompletion = false,
+            ),
+        )
+        assertEquals(
+            AniListStatus.CURRENT,
+            resolveAniListWatchedStatus(
+                currentStatus = AniListStatus.COMPLETED,
+                progress = 169,
+                total = 170,
+                watched = false,
+                allowsAutoCompletion = true,
+            ),
+        )
+    }
+
+    @Test
+    fun relatedAnimeSortChronologicallyThenCanonically() {
+        val sequel = AniListRelatedMedia(
+            relationType = "SEQUEL",
+            media = AniListMedia(id = 195604, format = "TV", seasonYear = 2026, season = "FALL"),
+        )
+        val movie = AniListRelatedMedia(
+            relationType = "SIDE_STORY",
+            media = AniListMedia(id = 131680, format = "MOVIE", seasonYear = 2023, season = "SPRING"),
+        )
+        val spinoff = AniListRelatedMedia(
+            relationType = "SPIN_OFF",
+            media = AniListMedia(id = 110318, format = "ONA", seasonYear = 2019, season = "SUMMER"),
+        )
+        val special = AniListRelatedMedia(
+            relationType = "ALTERNATIVE",
+            media = AniListMedia(id = 87528, format = "SPECIAL", seasonYear = 2016, season = "FALL"),
+        )
+
+        val sorted = listOf(sequel, movie, spinoff, special).sortedWith(aniListRelatedMediaComparator)
+        assertEquals(listOf(87528, 110318, 131680, 195604), sorted.map { it.media.id })
+        assertEquals("Sequel", formatAniListRelationLabel("SEQUEL", "TV"))
+        assertEquals("Side Story · Movie", formatAniListRelationLabel("SIDE_STORY", "MOVIE"))
+    }
+
+    @Test
+    fun endingSkipSegmentCompletesEpisodeBeforeFinalFrame() {
+        val outro = listOf(
+            SkipInterval(
+                startTime = 1_230.0,
+                endTime = 1_320.0,
+                type = "ed",
+                provider = "aniskip",
+            ),
+        )
+        // Before outro start and below 85% -> not yet completed
+        assertFalse(
+            hasReachedEpisodeEndingOrThreshold(
+                positionMs = 1_200_000L,
+                durationMs = 1_440_000L,
+                isEnded = false,
+                skipIntervals = outro,
+            ),
+        )
+        // Inside outro ending music (~85.5% or outro interval) -> auto-complete
+        assertTrue(
+            hasReachedEpisodeEndingOrThreshold(
+                positionMs = 1_231_000L,
+                durationMs = 1_440_000L,
+                isEnded = false,
+                skipIntervals = outro,
+            ),
+        )
+    }
+
+    @Test
+    fun formatsEpisodeResumeProgressForPartialWatchState() {
+        val partial = WatchProgressEntry(
+            contentType = "series",
+            parentMetaId = "anilist:97940",
+            parentMetaType = "series",
+            videoId = "kitsu:13209:1",
+            title = "Black Clover",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            lastPositionMs = 240_000L,
+            durationMs = 1_440_000L,
+            lastUpdatedEpochMs = 1_000L,
+            isCompleted = false,
+        )
+        assertEquals("4:00 / 24:00", formatEpisodeResumeProgress(partial))
+        assertNull(formatEpisodeResumeProgress(partial.copy(isCompleted = true)))
     }
 }

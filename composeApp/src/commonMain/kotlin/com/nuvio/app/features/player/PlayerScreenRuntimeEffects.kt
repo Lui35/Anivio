@@ -440,6 +440,16 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     BindPlayerMetadataAndSkipEffects()
     BindPartyEffects()
 
+    ObservePlayerAppBackground {
+        flushWatchProgress(
+            if (isCurrentPlaybackAtEndingOrComplete()) {
+                TrackingScrobbleAction.STOP
+            } else {
+                TrackingScrobbleAction.PAUSE
+            },
+        )
+    }
+
     DisposableEffect(activeSourceUrl) {
         val effectSourceUrl = activeSourceUrl
         onDispose {
@@ -598,7 +608,11 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
             previousIsPlaying = playbackSnapshot.isPlaying
         }
         if (playbackSnapshot.isPlaying) {
-            persistPlaybackProgressTick()
+            if (!hasSentCompletionScrobbleForCurrentItem && isCurrentPlaybackAtEndingOrComplete()) {
+                flushWatchProgress(TrackingScrobbleAction.STOP)
+            } else {
+                persistPlaybackProgressTick()
+            }
         }
     }
 }

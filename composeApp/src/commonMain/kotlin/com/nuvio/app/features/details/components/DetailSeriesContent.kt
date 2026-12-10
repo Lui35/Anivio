@@ -868,7 +868,9 @@ private fun EpisodeHorizontalCard(
     val formattedDate = remember(video.released) { video.released?.let { formatCompactReleaseDate(it) } }
     val runtimeLabel = remember(video.runtime) { video.runtime?.takeIf { it > 0 }?.let(::formatEpisodeRuntime) }
     val imageUrl = video.thumbnail ?: fallbackImage
-    val visibleProgressEntry = progressEntry?.takeIf { it.durationMs > 0L && !it.isCompleted }
+    val resumeEntry = progressEntry?.takeIf { !it.isCompleted && (it.durationMs > 0L || it.lastPositionMs > 0L) }
+    val resumeLabel = resumeEntry?.let(::formatEpisodeResumeProgress)
+    val visibleProgressEntry = resumeEntry?.takeIf { it.durationMs > 0L }
     val shouldBlurArtwork = blurUnwatchedEpisodes && !isWatched
     val progressBarHeight = 4.dp
     val progressBarContentSpacing = 6.dp
@@ -958,7 +960,7 @@ private fun EpisodeHorizontalCard(
                         if (showWatchStatus) {
                             add(stringResource(when {
                                 isWatched -> Res.string.library_watched_filter_watched
-                                visibleProgressEntry != null -> Res.string.anime_episode_in_progress
+                                resumeEntry != null -> Res.string.anime_episode_in_progress
                                 else -> Res.string.library_watched_filter_unwatched
                             }))
                         }
@@ -1005,12 +1007,23 @@ private fun EpisodeHorizontalCard(
                 )
             }
 
-            if (runtimeLabel != null || ratingLabel != null || formattedDate != null) {
+            if (resumeLabel != null || runtimeLabel != null || ratingLabel != null || formattedDate != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    resumeLabel?.let { resume ->
+                        Text(
+                            text = resume,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = metrics.metaTextSize,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
                     runtimeLabel?.let { runtime ->
                         Text(
                             text = runtime,
@@ -1374,6 +1387,10 @@ private fun EpisodeListCard(
             ?.let(::formatEpisodeRating)
     }
     val formattedDate = remember(video.released) { video.released?.let { formatReleaseDateForDisplay(it) } }
+    val visibleListProgressEntry = progressEntry?.takeIf { !it.isCompleted && it.durationMs > 0L }
+    val listResumeLabel = progressEntry
+        ?.takeIf { !it.isCompleted && (it.durationMs > 0L || it.lastPositionMs > 0L) }
+        ?.let(::formatEpisodeResumeProgress)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1492,11 +1509,22 @@ private fun EpisodeListCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                if (formattedDate != null || ratingLabel != null) {
+                if (listResumeLabel != null || formattedDate != null || ratingLabel != null) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        listResumeLabel?.let { resume ->
+                            Text(
+                                text = resume,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = sizing.metaTextSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
                         formattedDate?.let { date ->
                             Text(
                                 text = date,
@@ -1535,20 +1563,18 @@ private fun EpisodeListCard(
             }
         }
 
-        progressEntry
-            ?.takeIf { it.durationMs > 0L && !it.isCompleted }
-            ?.let { entry ->
-                NuvioProgressBar(
-                    progress = entry.progressFraction,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .width(sizing.imageWidth - 24.dp)
-                        .padding(start = 12.dp, bottom = 10.dp),
-                    height = 5.dp,
-                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
-                    fillColor = MaterialTheme.colorScheme.primary,
-                )
-            }
+        visibleListProgressEntry?.let { entry ->
+            NuvioProgressBar(
+                progress = entry.progressFraction,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .width(sizing.imageWidth - 24.dp)
+                    .padding(start = 12.dp, bottom = 10.dp),
+                height = 5.dp,
+                trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
+                fillColor = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -1727,4 +1753,27 @@ private fun formatEpisodeRating(rating: Double): String {
     val whole = roundedTenths / 10
     val tenth = (roundedTenths % 10).absoluteValue
     return "$whole.$tenth"
+}
+
+internal fun formatEpisodeResumeTimestamp(positionMs: Long): String {
+    val totalSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    val secPadded = seconds.toString().padStart(2, '0')
+    return if (hours > 0L) {
+        "$hours:${minutes.toString().padStart(2, '0')}:$secPadded"
+    } else {
+        "$minutes:$secPadded"
+    }
+}
+
+internal fun formatEpisodeResumeProgress(entry: WatchProgressEntry): String? {
+    if (entry.isCompleted || entry.lastPositionMs <= 0L) return null
+    val current = formatEpisodeResumeTimestamp(entry.lastPositionMs)
+    return if (entry.durationMs > 0L) {
+        "$current / ${formatEpisodeResumeTimestamp(entry.durationMs)}"
+    } else {
+        current
+    }
 }

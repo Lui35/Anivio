@@ -3,17 +3,26 @@ package com.nuvio.app.features.player
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.outputVolume
 import platform.Foundation.NSNotificationCenter
 import platform.MediaPlayer.MPVolumeView
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIApplicationWillTerminateNotification
+import platform.UIKit.UIBackgroundTaskIdentifier
+import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UIScreen
@@ -199,5 +208,66 @@ private class IOSPlayerGestureController : PlayerGestureController {
             originalBrightness = UIScreen.mainScreen.brightness
         }
         UIScreen.mainScreen.brightness = value
+    }
+}
+
+@Composable
+internal actual fun ObservePlayerAppBackground(onBackground: () -> Unit) {
+    val latestOnBackground by rememberUpdatedState(onBackground)
+    val coroutineScope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        var pendingTaskId: UIBackgroundTaskIdentifier = UIBackgroundTaskInvalid
+        val flushAndKeepAlive = {
+            if (pendingTaskId == UIBackgroundTaskInvalid) {
+                val app = UIApplication.sharedApplication
+                var taskId: UIBackgroundTaskIdentifier = UIBackgroundTaskInvalid
+                taskId = app.beginBackgroundTaskWithName("AnivioWatchProgressFlush") {
+                    if (taskId != UIBackgroundTaskInvalid) {
+                        app.endBackgroundTask(taskId)
+                    }
+                    if (pendingTaskId == taskId) {
+                        pendingTaskId = UIBackgroundTaskInvalid
+                    }
+                }
+                pendingTaskId = taskId
+                if (taskId != UIBackgroundTaskInvalid) {
+                    coroutineScope.launch {
+                        delay(4_500L)
+                        app.endBackgroundTask(taskId)
+                        if (pendingTaskId == taskId) {
+                            pendingTaskId = UIBackgroundTaskInvalid
+                        }
+                    }
+                }
+            }
+            latestOnBackground()
+        }
+        val center = NSNotificationCenter.defaultCenter
+        val resignObserver = center.addObserverForName(
+            name = UIApplicationWillResignActiveNotification,
+            `object` = null,
+            queue = null,
+        ) { _ -> flushAndKeepAlive() }
+        val backgroundObserver = center.addObserverForName(
+            name = UIApplicationDidEnterBackgroundNotification,
+            `object` = null,
+            queue = null,
+        ) { _ -> flushAndKeepAlive() }
+        val terminateObserver = center.addObserverForName(
+            name = UIApplicationWillTerminateNotification,
+            `object` = null,
+            queue = null,
+        ) { _ -> latestOnBackground() }
+
+        onDispose {
+            center.removeObserver(resignObserver)
+            center.removeObserver(backgroundObserver)
+            center.removeObserver(terminateObserver)
+            if (pendingTaskId != UIBackgroundTaskInvalid) {
+                UIApplication.sharedApplication.endBackgroundTask(pendingTaskId)
+                pendingTaskId = UIBackgroundTaskInvalid
+            }
+        }
     }
 }

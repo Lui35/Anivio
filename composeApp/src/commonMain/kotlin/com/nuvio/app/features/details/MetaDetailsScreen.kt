@@ -560,6 +560,28 @@ fun MetaDetailsScreen(
                         Unit
                     }
                 }
+                val availableListTabs = remember(
+                    meta.id,
+                    meta.type,
+                    libraryUiState.localListTabs,
+                    libraryUiState.items,
+                    libraryUiState.sourceMode,
+                ) {
+                    LibraryRepository.libraryListTabs(meta.toLibraryItem(savedAtEpochMs = 0L))
+                }
+                val hasListPicker = availableListTabs.isNotEmpty()
+                val activeLibraryCategoryLabel = remember(
+                    meta.id,
+                    libraryUiState.items,
+                    libraryUiState.sections,
+                    availableListTabs,
+                ) {
+                    LibraryRepository.savedItem(meta.id)
+                        ?.listKeys
+                        ?.firstNotNullOfOrNull { key ->
+                            availableListTabs.firstOrNull { tab -> tab.key == key }?.title
+                        }
+                }
                 val toggleSaved = remember(meta, trackingListsUpdateFailedMessage) {
                     {
                         val item = meta.toLibraryItem(savedAtEpochMs = 0L)
@@ -726,6 +748,9 @@ fun MetaDetailsScreen(
                 }
                 val hasCollectionSection = remember(meta) {
                     meta.collectionName != null && meta.collectionItems.isNotEmpty()
+                }
+                val hasRelatedSeriesSection = remember(meta) {
+                    meta.relatedSeries.isNotEmpty()
                 }
                 val hasMoreLikeThisSection = remember(meta) {
                     meta.moreLikeThis.isNotEmpty()
@@ -1207,11 +1232,12 @@ fun MetaDetailsScreen(
                                                             isWatched = isWatched,
                                                             isTablet = true,
                                                             shuffleEnabled = shuffleSettings.enabled,
+                                                            libraryCategoryLabel = activeLibraryCategoryLabel,
                                                             onPlayClick = onPrimaryPlayClick,
                                                             onPlayLongClick = if (showManualPlayOption) onPrimaryPlayLongClick else null,
                                                             onShuffleClick = onShuffleClick,
                                                             onWatchedClick = toggleWatched,
-                                                            onSaveClick = if (libraryUiState.localListTabs.isEmpty()) toggleSaved else openLibraryListPicker,
+                                                            onSaveClick = if (hasListPicker) openLibraryListPicker else toggleSaved,
                                                             onSaveLongClick = openLibraryListPicker,
                                                         )
                                                     }
@@ -1260,11 +1286,12 @@ fun MetaDetailsScreen(
                                         isPrimaryPlayEnabled = isPrimaryPlayEnabled,
                                         isSaved = isSaved,
                                         isWatched = isWatched,
+                                        libraryCategoryLabel = activeLibraryCategoryLabel,
                                         onPrimaryPlayClick = onPrimaryPlayClick,
                                         onShuffleClick = onShuffleClick,
                                         shuffleEnabled = shuffleSettings.enabled,
                                         onPrimaryPlayLongClick = onPrimaryPlayLongClick,
-                                        onSaveClick = if (libraryUiState.localListTabs.isEmpty()) toggleSaved else openLibraryListPicker,
+                                        onSaveClick = if (hasListPicker) openLibraryListPicker else toggleSaved,
                                         onSaveLongClick = openLibraryListPicker,
                                         onWatchedClick = toggleWatched,
                                         showManualPlayOption = showManualPlayOption,
@@ -1275,6 +1302,7 @@ fun MetaDetailsScreen(
                                         hasEpisodes = hasEpisodes,
                                         hasAdditionalInfoSection = hasAdditionalInfoSection,
                                         hasCollectionSection = hasCollectionSection,
+                                        hasRelatedSeriesSection = hasRelatedSeriesSection,
                                         hasMoreLikeThisSection = hasMoreLikeThisSection,
                                         shouldShowComments = shouldShowComments,
                                         comments = comments,
@@ -1389,7 +1417,7 @@ fun MetaDetailsScreen(
                                 null
                             },
                             onBack = onBackFromDetails,
-                            onToggleSaved = toggleSaved,
+                            onToggleSaved = if (hasListPicker) openLibraryListPicker else toggleSaved,
                         )
 
                         selectedEpisodeForActions
@@ -2001,6 +2029,7 @@ private fun LazyListScope.configuredMetaSectionItems(
     isPrimaryPlayEnabled: Boolean,
     isSaved: Boolean,
     isWatched: Boolean,
+    libraryCategoryLabel: String? = null,
     onPrimaryPlayClick: () -> Unit,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
@@ -2016,6 +2045,7 @@ private fun LazyListScope.configuredMetaSectionItems(
     hasEpisodes: Boolean,
     hasAdditionalInfoSection: Boolean,
     hasCollectionSection: Boolean,
+    hasRelatedSeriesSection: Boolean,
     hasMoreLikeThisSection: Boolean,
     shouldShowComments: Boolean,
     comments: List<TraktCommentReview>,
@@ -2056,6 +2086,7 @@ private fun LazyListScope.configuredMetaSectionItems(
             hasEpisodes = hasEpisodes,
             hasAdditionalInfoSection = hasAdditionalInfoSection,
             hasCollectionSection = hasCollectionSection,
+            hasRelatedSeriesSection = hasRelatedSeriesSection,
             hasMoreLikeThisSection = hasMoreLikeThisSection,
             shouldShowComments = shouldShowComments,
             comments = comments,
@@ -2086,6 +2117,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                     isPrimaryPlayEnabled = isPrimaryPlayEnabled,
                     isSaved = isSaved,
                     isWatched = isWatched,
+                    libraryCategoryLabel = libraryCategoryLabel,
                     onPrimaryPlayClick = onPrimaryPlayClick,
                     onShuffleClick = onShuffleClick,
                     shuffleEnabled = shuffleEnabled,
@@ -2101,6 +2133,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                     hasEpisodes = hasEpisodes,
                     hasAdditionalInfoSection = hasAdditionalInfoSection,
                     hasCollectionSection = hasCollectionSection,
+                    hasRelatedSeriesSection = hasRelatedSeriesSection,
                     hasMoreLikeThisSection = hasMoreLikeThisSection,
                     shouldShowComments = shouldShowComments,
                     comments = comments,
@@ -2287,6 +2320,7 @@ private fun metaSectionHasContent(
     hasEpisodes: Boolean,
     hasAdditionalInfoSection: Boolean,
     hasCollectionSection: Boolean,
+    hasRelatedSeriesSection: Boolean,
     hasMoreLikeThisSection: Boolean,
     shouldShowComments: Boolean,
     comments: List<TraktCommentReview>,
@@ -2300,6 +2334,7 @@ private fun metaSectionHasContent(
         MetaScreenSectionKey.CAST -> meta.cast.isNotEmpty()
         MetaScreenSectionKey.COMMENTS -> shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank())
         MetaScreenSectionKey.TRAILERS -> hasTrailersSection
+        MetaScreenSectionKey.RELATED_SERIES -> hasRelatedSeriesSection
         MetaScreenSectionKey.EPISODES -> hasEpisodes
         MetaScreenSectionKey.DETAILS -> hasAdditionalInfoSection
         MetaScreenSectionKey.COLLECTION -> !hasEpisodes && hasCollectionSection
@@ -2318,6 +2353,7 @@ private fun ConfiguredMetaSections(
     isPrimaryPlayEnabled: Boolean,
     isSaved: Boolean,
     isWatched: Boolean,
+    libraryCategoryLabel: String? = null,
     onPrimaryPlayClick: () -> Unit,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
@@ -2333,6 +2369,7 @@ private fun ConfiguredMetaSections(
     hasEpisodes: Boolean,
     hasAdditionalInfoSection: Boolean,
     hasCollectionSection: Boolean,
+    hasRelatedSeriesSection: Boolean,
     hasMoreLikeThisSection: Boolean,
     shouldShowComments: Boolean,
     comments: List<TraktCommentReview>,
@@ -2370,6 +2407,7 @@ private fun ConfiguredMetaSections(
             MetaScreenSectionKey.CAST -> meta.cast.isNotEmpty()
             MetaScreenSectionKey.COMMENTS -> shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank())
             MetaScreenSectionKey.TRAILERS -> hasTrailersSection
+            MetaScreenSectionKey.RELATED_SERIES -> hasRelatedSeriesSection
             MetaScreenSectionKey.EPISODES -> hasEpisodes
             MetaScreenSectionKey.DETAILS -> hasAdditionalInfoSection
             MetaScreenSectionKey.COLLECTION -> !hasEpisodes && hasCollectionSection
@@ -2388,6 +2426,7 @@ private fun ConfiguredMetaSections(
                     isWatched = isWatched,
                     isTablet = isTablet,
                     shuffleEnabled = shuffleEnabled,
+                    libraryCategoryLabel = libraryCategoryLabel,
                     onPlayClick = onPrimaryPlayClick,
                     onPlayLongClick = if (showManualPlayOption) onPrimaryPlayLongClick else null,
                     onShuffleClick = onShuffleClick,
@@ -2443,6 +2482,20 @@ private fun ConfiguredMetaSections(
                         showHeader = showHeader,
                         horizontalScrollPadding = horizontalScrollPadding,
                         fallbackThumbnail = meta.background ?: meta.poster,
+                    )
+                }
+            }
+            MetaScreenSectionKey.RELATED_SERIES -> {
+                if (hasRelatedSeriesSection) {
+                    DetailPosterRailSection(
+                        title = stringResource(Res.string.details_related_series),
+                        items = meta.relatedSeries,
+                        watchedKeys = watchedKeys,
+                        fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                        showHeader = showHeader,
+                        horizontalScrollPadding = horizontalScrollPadding,
+                        sourceLabel = stringResource(Res.string.details_related_series_powered_by_anilist),
+                        onPosterClick = onOpenMeta,
                     )
                 }
             }

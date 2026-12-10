@@ -2646,4 +2646,14 @@
     </plurals>
     <string name="player_android_libmpv_output_gpu_next_desc">Modern libmpv renderer with higher quality processing.</string>
     <string name="player_android_libmpv_output_gpu_desc">Compatibility renderer for devices that have issues with GPU next.</string>
+    <string name="hero_library_short">Lists</string>
+    <string name="hero_watched_short">Watched</string>
+    <string name="hero_open_categories">Choose list or category</string>
+    <string name="details_related_series">Related Series</string>
+    <string name="details_related_series_powered_by_anilist">Powered by AniList</string>
+    <string name="settings_meta_related_series">Related Series</string>
+    <string name="settings_meta_related_series_description">Chronological prequels, sequels, side stories, and movies.</string>
+    <string name="meta_section_related_series_title">Related Series</string>
+    <string name="meta_section_related_series_description">Related seasons, sequels, and spin-offs.</string>
+    <string name="episode_resume_at">%1$s / %2$s</string>
 </resources>

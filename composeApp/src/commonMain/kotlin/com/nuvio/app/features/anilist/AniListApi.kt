@@ -33,17 +33,59 @@ internal data class AniListMedia(
     val id: Int,
     val idMal: Int? = null,
     val episodes: Int? = null,
+    val status: String? = null,
     val format: String? = null,
+    val type: String? = null,
+    val season: String? = null,
     val title: AniListTitle = AniListTitle(),
     val coverImage: AniListCover? = null,
     val bannerImage: String? = null,
     val siteUrl: String? = null,
     val seasonYear: Int? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList(),
 ) {
     val name: String get() = title.userPreferred ?: title.romaji ?: "AniList #$id"
     val idKey: String get() = "anilist:$id"
     val contentType: String get() = if (format == "MOVIE" && (episodes ?: 1) <= 1) "movie" else "series"
+    val allowsAutoCompletion: Boolean
+        get() = status?.uppercase() !in setOf("RELEASING", "NOT_YET_RELEASED", "HIATUS")
 }
+
+@Serializable
+internal data class AniListRelatedMedia(
+    val relationType: String = "OTHER",
+    val media: AniListMedia,
+)
+
+@Serializable
+private data class AniListRelationEdgePayload(
+    val relationType: String? = null,
+    val node: AniListMedia? = null,
+)
+
+@Serializable
+private data class AniListRelationConnectionPayload(
+    val edges: List<AniListRelationEdgePayload> = emptyList(),
+)
+
+@Serializable
+private data class AniListMediaWithRelationsPayload(
+    val id: Int,
+    val idMal: Int? = null,
+    val episodes: Int? = null,
+    val status: String? = null,
+    val format: String? = null,
+    val season: String? = null,
+    val title: AniListTitle = AniListTitle(),
+    val coverImage: AniListCover? = null,
+    val bannerImage: String? = null,
+    val siteUrl: String? = null,
+    val seasonYear: Int? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList(),
+    val relations: AniListRelationConnectionPayload? = null,
+)
 
 @Serializable
 internal data class AniListEntry(
@@ -73,7 +115,8 @@ internal class AniListRequestException(val status: Int) : Exception("AniList req
 internal object AniListApi {
     private val client by lazy(::createApiHttpClient)
     private val json = Json { ignoreUnknownKeys = true }
-    private const val mediaFields = "id idMal episodes format title { userPreferred romaji } coverImage { large } bannerImage siteUrl seasonYear"
+    private const val mediaFields = "id idMal episodes status format season title { userPreferred romaji } coverImage { large } bannerImage siteUrl seasonYear"
+    private const val relationNodeFields = "id idMal episodes status format type season title { userPreferred romaji } coverImage { large } bannerImage siteUrl seasonYear"
     private const val entryFields = "id status progress updatedAt score media { $mediaFields }"
 
     suspend fun viewer(token: String): AniListUser =
@@ -114,6 +157,58 @@ internal object AniListApi {
             """.trimIndent(), buildJsonObject { put("id", id) }).getValue("Media"),
         )
 
+    suspend fun mediaWithRelations(
+        token: String?,
+        id: Int,
+    ): Pair<AniListMedia, List<AniListRelatedMedia>> {
+        val data = request(token, """
+            query(${'$'}id: Int!) {
+              Media(id: ${'$'}id, type: ANIME) {
+                $mediaFields
+                description(asHtml: false)
+                genres
+                relations {
+                  edges {
+                    relationType
+                    node { $relationNodeFields }
+                  }
+                }
+              }
+            }
+        """.trimIndent(), buildJsonObject { put("id", id) })
+        val payload = json.decodeFromJsonElement<AniListMediaWithRelationsPayload>(data.getValue("Media"))
+        val media = AniListMedia(
+            id = payload.id,
+            idMal = payload.idMal,
+            episodes = payload.episodes,
+            status = payload.status,
+            format = payload.format,
+            type = "ANIME",
+            season = payload.season,
+            title = payload.title,
+            coverImage = payload.coverImage,
+            bannerImage = payload.bannerImage,
+            siteUrl = payload.siteUrl,
+            seasonYear = payload.seasonYear,
+            description = payload.description,
+            genres = payload.genres,
+        )
+        val related = payload.relations?.edges
+            .orEmpty()
+            .mapNotNull { edge ->
+                val node = edge.node ?: return@mapNotNull null
+                if (node.id <= 0 || node.id == id) return@mapNotNull null
+                if (!node.type.equals("ANIME", ignoreCase = true)) return@mapNotNull null
+                AniListRelatedMedia(
+                    relationType = edge.relationType ?: "OTHER",
+                    media = node,
+                )
+            }
+            .distinctBy { it.media.id }
+            .sortedWith(aniListRelatedMediaComparator)
+        return media to related
+    }
+
     suspend fun save(token: String, id: Int, status: AniListStatus?, progress: Int?): AniListEntry =
         json.decodeFromJsonElement(
             request(token, """
@@ -136,10 +231,12 @@ internal object AniListApi {
         }
     }
 
-    private suspend fun request(token: String, query: String, variables: JsonObject = buildJsonObject {}): JsonObject =
+    private suspend fun request(token: String?, query: String, variables: JsonObject = buildJsonObject {}): JsonObject =
         client.prepareRequest("https://graphql.anilist.co") {
             method = HttpMethod.Post
-            header("Authorization", "Bearer $token")
+            if (!token.isNullOrBlank()) {
+                header("Authorization", "Bearer $token")
+            }
             header("Content-Type", "application/json")
             header("Accept", "application/json")
             header("User-Agent", "Anivio")
@@ -156,4 +253,73 @@ internal object AniListApi {
             if (error != null) throw AniListRequestException(error["status"]?.jsonPrimitive?.intOrNull ?: status)
             envelope.getValue("data").jsonObject
         }
+}
+
+private fun aniListSeasonRank(season: String?): Int = when (season?.uppercase()) {
+    "WINTER" -> 0
+    "SPRING" -> 1
+    "SUMMER" -> 2
+    "FALL" -> 3
+    else -> 4
+}
+
+private fun aniListRelationRank(relationType: String): Int = when (relationType.uppercase()) {
+    "PREQUEL" -> 0
+    "PARENT" -> 1
+    "SEQUEL" -> 2
+    "SIDE_STORY" -> 3
+    "SPIN_OFF" -> 4
+    "SUMMARY" -> 5
+    "ALTERNATIVE" -> 6
+    "COMPILATION" -> 7
+    else -> 8
+}
+
+private fun aniListFormatRank(format: String?): Int = when (format?.uppercase()) {
+    "TV" -> 0
+    "MOVIE" -> 1
+    "ONA" -> 2
+    "OVA" -> 3
+    "TV_SHORT" -> 4
+    "SPECIAL" -> 5
+    else -> 6
+}
+
+internal val aniListRelatedMediaComparator: Comparator<AniListRelatedMedia> =
+    compareBy<AniListRelatedMedia>(
+        { it.media.seasonYear ?: Int.MAX_VALUE },
+        { aniListSeasonRank(it.media.season) },
+        { aniListRelationRank(it.relationType) },
+        { aniListFormatRank(it.media.format) },
+        { it.media.id },
+    )
+
+internal fun formatAniListRelationLabel(relationType: String, format: String?): String {
+    val relation = when (relationType.uppercase()) {
+        "PREQUEL" -> "Prequel"
+        "PARENT" -> "Parent Story"
+        "SEQUEL" -> "Sequel"
+        "SIDE_STORY" -> "Side Story"
+        "SPIN_OFF" -> "Spin-off"
+        "SUMMARY" -> "Summary"
+        "ALTERNATIVE" -> "Alternative"
+        "COMPILATION" -> "Compilation"
+        else -> null
+    }
+    val fmt = when (format?.uppercase()) {
+        "MOVIE" -> "Movie"
+        "OVA" -> "OVA"
+        "ONA" -> "ONA"
+        "SPECIAL" -> "Special"
+        "TV_SHORT" -> "TV Short"
+        "TV" -> "TV"
+        else -> null
+    }
+    return when {
+        relation != null && fmt != null && !(relation == "Sequel" && fmt == "TV") && !(relation == "Prequel" && fmt == "TV") ->
+            "$relation · $fmt"
+        relation != null -> relation
+        fmt != null -> fmt
+        else -> "Related"
+    }
 }

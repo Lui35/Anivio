@@ -53,8 +53,15 @@ internal object AniListSync {
             val current = AniListApi.currentEntry(token, id)
             checkCurrent(account)
             when {
-                status != null && status != current?.status ->
-                    update(account, id, AniListApi.save(token, id, status, progress = null))
+                status != null && status != current?.status -> {
+                    val completionProgress = if (status == AniListStatus.COMPLETED) {
+                        val title = current?.media ?: AniListApi.media(token, id)
+                        title.episodes?.takeIf { it > 0 }?.let { maxOf(current?.progress ?: 0, it) }
+                    } else {
+                        null
+                    }
+                    update(account, id, AniListApi.save(token, id, status, progress = completionProgress))
+                }
                 status == null && current != null -> {
                     check(allowRemoval || (current.progress == 0 && current.score == 0.0 && current.status != AniListStatus.COMPLETED)) {
                         "Removing this AniList entry requires confirmation"
@@ -91,13 +98,15 @@ internal object AniListSync {
                 watched -> aniListProgressAfterWatch(oldProgress, total, episodes.maxOrNull(), true)
                 else -> aniListProgressAfterRemoval(oldProgress, episodes)
             } ?: return@withAccount
-            if (current != null && oldProgress == progress) return@withAccount
-
-            val status = when {
-                watched && total != null && progress == total -> AniListStatus.COMPLETED
-                !watched && current?.status == AniListStatus.COMPLETED -> AniListStatus.CURRENT
-                watched && current?.status != AniListStatus.REPEATING -> AniListStatus.CURRENT
-                else -> current?.status
+            val status = resolveAniListWatchedStatus(
+                currentStatus = current?.status,
+                progress = progress,
+                total = total,
+                watched = watched,
+                allowsAutoCompletion = title.allowsAutoCompletion,
+            )
+            if (current != null && oldProgress == progress && (status == null || current.status == status)) {
+                return@withAccount
             }
             checkCurrent(account)
             update(account, id, AniListApi.save(token, id, status, progress))
@@ -147,6 +156,20 @@ internal fun aniListProgressAfterWatch(previous: Int, total: Int?, episode: Int?
             else -> aniListProgressAfterRemoval(previous, setOf(episode))
         }
     }
+}
+
+/** AniList counts upward; reaching the total on a finished anime auto-completes it. */
+internal fun resolveAniListWatchedStatus(
+    currentStatus: AniListStatus?,
+    progress: Int,
+    total: Int?,
+    watched: Boolean,
+    allowsAutoCompletion: Boolean,
+): AniListStatus? = when {
+    watched && allowsAutoCompletion && total != null && progress >= total -> AniListStatus.COMPLETED
+    !watched && currentStatus == AniListStatus.COMPLETED -> AniListStatus.CURRENT
+    watched && currentStatus != AniListStatus.REPEATING -> AniListStatus.CURRENT
+    else -> currentStatus
 }
 
 /** AniList stores a prefix count, so only a contiguous suffix can be cleared safely. */

@@ -72,3 +72,6 @@ fun rememberPlayerGestureController(restoreBrightness: Boolean): PlayerGestureCo
 
 @Composable
 internal expect fun rememberPlatformPlayerGestureController(): PlayerGestureController?
+
+@Composable
+internal expect fun ObservePlayerAppBackground(onBackground: () -> Unit)
