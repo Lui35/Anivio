@@ -1291,6 +1291,7 @@ object WatchProgressRepository {
             parentMetaId = parentMetaId,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
+            siblingParentMetaIds = parentMetaId?.let { showIdSiblings()[it] }.orEmpty(),
         )
     }
 
@@ -1666,6 +1667,7 @@ object WatchProgressRepository {
             source = activeSource,
             nuvioEntries = localEntriesSnapshot(),
             providerEntries = providerEntries,
+            siblings = showIdSiblings(),
         )
         return if (activeSource.providerId == null) {
             projectedEntries

@@ -159,22 +159,44 @@ data class WatchProgressUiState(
             }
             .toMap()
 
-    fun byVideoIdForContent(parentMetaId: String): Map<String, WatchProgressEntry> =
-        entries
-            .filter { entry -> entry.parentMetaId == parentMetaId }
+    fun byVideoIdForContent(
+        parentMetaId: String,
+        siblingIds: Set<String> = emptySet(),
+    ): Map<String, WatchProgressEntry> {
+        val matching = entries.filter { entry ->
+            entry.parentMetaId == parentMetaId || entry.parentMetaId in siblingIds
+        }
+        val byVideo = matching
             .groupBy(WatchProgressEntry::videoId)
             .mapValues { (_, candidates) -> candidates.maxWith(watchProgressEntryFreshnessComparator) }
+            .toMutableMap()
+        matching.forEach { entry ->
+            val fallbackKey = buildPlaybackVideoId(
+                parentMetaId = parentMetaId,
+                seasonNumber = entry.seasonNumber,
+                episodeNumber = entry.episodeNumber,
+                fallbackVideoId = entry.videoId,
+            )
+            val existing = byVideo[fallbackKey]
+            if (existing == null || entry.isFresherThan(existing)) {
+                byVideo[fallbackKey] = entry
+            }
+        }
+        return byVideo
+    }
 
     fun progressForVideo(
         videoId: String,
         parentMetaId: String? = null,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
+        siblingParentMetaIds: Set<String> = emptySet(),
     ): WatchProgressEntry? = entries.resolveProgressForVideo(
         videoId = videoId,
         parentMetaId = parentMetaId,
         seasonNumber = seasonNumber,
         episodeNumber = episodeNumber,
+        siblingParentMetaIds = siblingParentMetaIds,
     )
 
     val continueWatchingEntries: List<WatchProgressEntry>

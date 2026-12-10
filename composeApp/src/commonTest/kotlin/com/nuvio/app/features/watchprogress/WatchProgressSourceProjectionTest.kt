@@ -27,6 +27,42 @@ class WatchProgressSourceProjectionTest {
     }
 
     @Test
+    fun `AniList source preserves local in-progress resume timestamps alongside remote completed counts`() {
+        val partialEpisodeTwo = entry(parentMetaId = "anilist:97940", updatedAt = 500L)
+            .copy(
+                videoId = "kitsu:13209:2",
+                episodeNumber = 2,
+                lastPositionMs = 240_000L,
+                durationMs = 1_440_000L,
+                isCompleted = false,
+            )
+        val staleEpisodeOne = entry(parentMetaId = "anilist:97940", updatedAt = 100L)
+            .copy(
+                episodeNumber = 1,
+                lastPositionMs = 120_000L,
+                durationMs = 1_440_000L,
+                isCompleted = false,
+            )
+        val completedLocal = entry(parentMetaId = "other", updatedAt = 400L)
+            .copy(lastPositionMs = 1_440_000L, durationMs = 1_440_000L, isCompleted = true)
+        val remoteCompleted = entry(parentMetaId = "anilist:97940", updatedAt = 300L)
+            .copy(
+                episodeNumber = 1,
+                lastPositionMs = 0L,
+                durationMs = 0L,
+                isCompleted = true,
+            )
+
+        val projected = projectWatchProgressSourceEntries(
+            source = WatchProgressSource.ANILIST,
+            nuvioEntries = listOf(partialEpisodeTwo, staleEpisodeOne, completedLocal),
+            providerEntries = listOf(remoteCompleted),
+        )
+
+        assertEquals(setOf(remoteCompleted, partialEpisodeTwo), projected.toSet())
+    }
+
+    @Test
     fun `Nuvio source excludes every provider progress entry`() {
         val nuvioEntries = listOf(entry(parentMetaId = "nuvio"))
         val providerEntries = listOf(entry(parentMetaId = "provider"))

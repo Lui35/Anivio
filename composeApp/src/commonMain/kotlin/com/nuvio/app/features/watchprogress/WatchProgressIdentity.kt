@@ -122,13 +122,30 @@ internal fun Collection<WatchProgressEntry>.resolveProgressForVideo(
     parentMetaId: String? = null,
     seasonNumber: Int? = null,
     episodeNumber: Int? = null,
+    siblingParentMetaIds: Set<String> = emptySet(),
 ): WatchProgressEntry? {
-    val candidates = asSequence()
+    val exactMatches = asSequence()
         .filter { entry -> entry.videoId == videoId }
-        .filter { entry -> parentMetaId == null || entry.parentMetaId == parentMetaId }
+        .filter { entry ->
+            parentMetaId == null ||
+                entry.parentMetaId == parentMetaId ||
+                entry.parentMetaId in siblingParentMetaIds
+        }
         .filter { entry -> seasonNumber == null || entry.seasonNumber == seasonNumber }
         .filter { entry -> episodeNumber == null || entry.episodeNumber == episodeNumber }
         .toList()
+    val candidates = if (exactMatches.isNotEmpty()) {
+        exactMatches
+    } else if (parentMetaId != null && seasonNumber != null && episodeNumber != null) {
+        asSequence()
+            .filter { entry ->
+                entry.parentMetaId == parentMetaId || entry.parentMetaId in siblingParentMetaIds
+            }
+            .filter { entry -> entry.seasonNumber == seasonNumber && entry.episodeNumber == episodeNumber }
+            .toList()
+    } else {
+        emptyList()
+    }
     if (candidates.isEmpty()) return null
     val logicalIdentities = candidates.mapTo(mutableSetOf()) { entry ->
         Triple(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber)

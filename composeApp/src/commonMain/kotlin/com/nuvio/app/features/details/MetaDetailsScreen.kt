@@ -246,8 +246,11 @@ fun MetaDetailsScreen(
         WatchProgressRepository.ensureLoaded()
         WatchProgressRepository.uiState
     }.collectAsStateWithLifecycle()
-    val progressByVideoId = remember(watchProgressUiState.entries, id) {
-        watchProgressUiState.byVideoIdForContent(id)
+    val showIdSiblings = remember(watchProgressUiState.entries) {
+        WatchProgressRepository.showIdSiblings()
+    }
+    val progressByVideoId = remember(watchProgressUiState.entries, id, showIdSiblings) {
+        watchProgressUiState.byVideoIdForContent(id, siblingIds = showIdSiblings[id].orEmpty())
     }
     val playerSettingsUiState by remember {
         PlayerSettingsRepository.ensureLoaded()
@@ -942,6 +945,7 @@ fun MetaDetailsScreen(
                         parentMetaId = meta.id,
                         seasonNumber = season,
                         episodeNumber = episode,
+                        siblingParentMetaIds = showIdSiblings[meta.id].orEmpty(),
                     )
                         ?.takeUnless { it.isCompleted }
                     onPlay?.invoke(
@@ -976,6 +980,7 @@ fun MetaDetailsScreen(
                         parentMetaId = meta.id,
                         seasonNumber = season,
                         episodeNumber = episode,
+                        siblingParentMetaIds = showIdSiblings[meta.id].orEmpty(),
                     )
                         ?.takeUnless { it.isCompleted }
                     onPlayManually?.invoke(
