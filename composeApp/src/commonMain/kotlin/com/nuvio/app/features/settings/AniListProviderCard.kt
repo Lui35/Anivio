@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +47,7 @@ import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.features.anilist.ANILIST_PIN_REDIRECT_URI
 import com.nuvio.app.features.anilist.ANILIST_REDIRECT_URI
 import com.nuvio.app.features.anilist.AniListAuth
+import com.nuvio.app.features.anilist.AniListSetupMode
 import com.nuvio.app.features.anilist.AniListSync
 import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -56,7 +58,8 @@ import com.nuvio.app.features.watchprogress.WatchProgressSourceCoordinator
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.settings_anilist_app_setup
-import nuvio.composeapp.generated.resources.settings_anilist_approval
+import nuvio.composeapp.generated.resources.settings_anilist_approval_livecontainer
+import nuvio.composeapp.generated.resources.settings_anilist_approval_standard
 import nuvio.composeapp.generated.resources.settings_anilist_client_id
 import nuvio.composeapp.generated.resources.settings_anilist_connected_as
 import nuvio.composeapp.generated.resources.settings_anilist_connected_description
@@ -67,14 +70,16 @@ import nuvio.composeapp.generated.resources.settings_anilist_finish_sign_in
 import nuvio.composeapp.generated.resources.settings_anilist_link
 import nuvio.composeapp.generated.resources.settings_anilist_manual_invalid
 import nuvio.composeapp.generated.resources.settings_anilist_manual_label
+import nuvio.composeapp.generated.resources.settings_anilist_manual_placeholder
 import nuvio.composeapp.generated.resources.settings_anilist_manual_submit
-import nuvio.composeapp.generated.resources.settings_anilist_manual_toggle_hide
-import nuvio.composeapp.generated.resources.settings_anilist_manual_toggle_show
+import nuvio.composeapp.generated.resources.settings_anilist_mode_livecontainer
+import nuvio.composeapp.generated.resources.settings_anilist_mode_standard
 import nuvio.composeapp.generated.resources.settings_anilist_open_login
 import nuvio.composeapp.generated.resources.settings_anilist_pin_redirect_uri_label
 import nuvio.composeapp.generated.resources.settings_anilist_redirect_uri_copied
 import nuvio.composeapp.generated.resources.settings_anilist_redirect_uri_label
-import nuvio.composeapp.generated.resources.settings_anilist_setup_description
+import nuvio.composeapp.generated.resources.settings_anilist_setup_livecontainer
+import nuvio.composeapp.generated.resources.settings_anilist_setup_standard
 import nuvio.composeapp.generated.resources.settings_anilist_sign_in_description
 import nuvio.composeapp.generated.resources.settings_anilist_sync_failed
 import nuvio.composeapp.generated.resources.settings_anilist_sync_now
@@ -91,11 +96,13 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
     val sync by AniListSync.changes.collectAsStateWithLifecycle()
     val profileId = ProfileRepository.activeProfileId
     var clientId by rememberSaveable(profileId, state.clientId) { mutableStateOf(state.clientId) }
+    val setupMode = state.setupMode
+    val isLiveContainerMode = setupMode == AniListSetupMode.LIVECONTAINER
+    val activeRedirectUri = if (isLiveContainerMode) ANILIST_PIN_REDIRECT_URI else ANILIST_REDIRECT_URI
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var copiedUri by remember(profileId) { mutableStateOf<String?>(null) }
-    var showManualEntry by rememberSaveable(profileId) { mutableStateOf(false) }
     var manualTokenInput by rememberSaveable(profileId) { mutableStateOf("") }
     var manualTokenError by remember(profileId) { mutableStateOf(false) }
 
@@ -119,7 +126,6 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
         if (AniListAuth.submitManualToken(manualTokenInput, clientId)) {
             manualTokenInput = ""
             manualTokenError = false
-            showManualEntry = false
         } else {
             manualTokenError = true
         }
@@ -137,7 +143,10 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
         connectedDescription = stringResource(Res.string.settings_anilist_connected_description),
         signInDescription = stringResource(Res.string.settings_anilist_sign_in_description),
         finishSignInLabel = stringResource(Res.string.settings_anilist_finish_sign_in),
-        approvalDescription = stringResource(Res.string.settings_anilist_approval),
+        approvalDescription = stringResource(
+            if (isLiveContainerMode) Res.string.settings_anilist_approval_livecontainer
+            else Res.string.settings_anilist_approval_standard,
+        ),
         connectLabel = stringResource(Res.string.settings_anilist_link),
         openLoginLabel = stringResource(Res.string.settings_anilist_open_login),
         disconnectLabel = stringResource(Res.string.settings_anilist_disconnect),
@@ -169,45 +178,64 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
             }
         },
         approvalExtraContent = {
-            AniListManualTokenEntry(
-                value = manualTokenInput,
-                onValueChange = {
-                    manualTokenInput = it
-                    manualTokenError = false
-                },
-                enabled = !state.connecting,
-                isError = manualTokenError,
-                onSubmit = submitManualToken,
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CopyableRedirectUriRow(
+                    label = stringResource(
+                        if (isLiveContainerMode) Res.string.settings_anilist_pin_redirect_uri_label
+                        else Res.string.settings_anilist_redirect_uri_label,
+                    ),
+                    copiedLabel = stringResource(Res.string.settings_anilist_redirect_uri_copied),
+                    uri = activeRedirectUri,
+                    copied = copiedUri == activeRedirectUri,
+                    onCopy = {
+                        clipboardManager.setText(AnnotatedString(activeRedirectUri))
+                        copiedUri = activeRedirectUri
+                    },
+                )
+                AniListManualTokenEntry(
+                    value = manualTokenInput,
+                    onValueChange = {
+                        manualTokenInput = it
+                        manualTokenError = false
+                    },
+                    enabled = !state.connecting,
+                    isError = manualTokenError,
+                    onSubmit = submitManualToken,
+                )
+            }
         },
         disconnectedSetupContent = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                AniListSetupModeSelector(
+                    selected = setupMode,
+                    enabled = !state.connecting,
+                    onSelect = AniListAuth::setSetupMode,
+                )
                 Text(
-                    text = stringResource(Res.string.settings_anilist_setup_description),
+                    text = stringResource(
+                        if (isLiveContainerMode) Res.string.settings_anilist_setup_livecontainer
+                        else Res.string.settings_anilist_setup_standard,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.78f),
                 )
                 CopyableRedirectUriRow(
-                    label = stringResource(Res.string.settings_anilist_redirect_uri_label),
+                    label = stringResource(
+                        if (isLiveContainerMode) Res.string.settings_anilist_pin_redirect_uri_label
+                        else Res.string.settings_anilist_redirect_uri_label,
+                    ),
                     copiedLabel = stringResource(Res.string.settings_anilist_redirect_uri_copied),
-                    uri = ANILIST_REDIRECT_URI,
-                    copied = copiedUri == ANILIST_REDIRECT_URI,
+                    uri = activeRedirectUri,
+                    copied = copiedUri == activeRedirectUri,
                     onCopy = {
-                        clipboardManager.setText(AnnotatedString(ANILIST_REDIRECT_URI))
-                        copiedUri = ANILIST_REDIRECT_URI
-                    },
-                )
-                CopyableRedirectUriRow(
-                    label = stringResource(Res.string.settings_anilist_pin_redirect_uri_label),
-                    copiedLabel = stringResource(Res.string.settings_anilist_redirect_uri_copied),
-                    uri = ANILIST_PIN_REDIRECT_URI,
-                    copied = copiedUri == ANILIST_PIN_REDIRECT_URI,
-                    onCopy = {
-                        clipboardManager.setText(AnnotatedString(ANILIST_PIN_REDIRECT_URI))
-                        copiedUri = ANILIST_PIN_REDIRECT_URI
+                        clipboardManager.setText(AnnotatedString(activeRedirectUri))
+                        copiedUri = activeRedirectUri
                     },
                 )
                 TextButton(
@@ -222,7 +250,11 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
                 }
                 OutlinedTextField(
                     value = clientId,
-                    onValueChange = { value -> clientId = value.filter { it in '0'..'9' }.take(10) },
+                    onValueChange = { value ->
+                        val sanitized = value.filter { it in '0'..'9' }.take(10)
+                        clientId = sanitized
+                        AniListAuth.saveClientId(sanitized)
+                    },
                     label = { Text(stringResource(Res.string.settings_anilist_client_id)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -230,20 +262,7 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
                     colors = aniListTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
-                    onClick = { showManualEntry = !showManualEntry },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7CE8FF)),
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (showManualEntry) Res.string.settings_anilist_manual_toggle_hide
-                            else Res.string.settings_anilist_manual_toggle_show,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-                if (showManualEntry) {
+                if (isLiveContainerMode) {
                     AniListManualTokenEntry(
                         value = manualTokenInput,
                         onValueChange = {
@@ -272,6 +291,68 @@ internal fun AniListProviderCard(modifier: Modifier = Modifier) {
         onDisconnect = AniListAuth::disconnect,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun AniListSetupModeSelector(
+    selected: AniListSetupMode,
+    enabled: Boolean,
+    onSelect: (AniListSetupMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AniListSetupModeChip(
+            label = stringResource(Res.string.settings_anilist_mode_standard),
+            selected = selected == AniListSetupMode.STANDARD,
+            enabled = enabled,
+            onClick = { onSelect(AniListSetupMode.STANDARD) },
+            modifier = Modifier.weight(1f),
+        )
+        AniListSetupModeChip(
+            label = stringResource(Res.string.settings_anilist_mode_livecontainer),
+            selected = selected == AniListSetupMode.LIVECONTAINER,
+            enabled = enabled,
+            onClick = { onSelect(AniListSetupMode.LIVECONTAINER) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun AniListSetupModeChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(NuvioTokens.Radius.md))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(NuvioTokens.Radius.md),
+        color = if (selected) Color(0xFF7CE8FF).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) Color(0xFF7CE8FF) else Color.White.copy(alpha = 0.24f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+            )
+        }
+    }
 }
 
 @Composable
@@ -340,6 +421,12 @@ private fun AniListManualTokenEntry(
             value = value,
             onValueChange = onValueChange,
             label = { Text(stringResource(Res.string.settings_anilist_manual_label)) },
+            placeholder = {
+                Text(
+                    text = stringResource(Res.string.settings_anilist_manual_placeholder),
+                    color = Color.White.copy(alpha = 0.45f),
+                )
+            },
             singleLine = true,
             enabled = enabled,
             isError = isError,

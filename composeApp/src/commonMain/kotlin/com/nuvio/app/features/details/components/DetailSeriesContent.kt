@@ -37,6 +37,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +56,7 @@ import com.nuvio.app.features.details.animeEpisodeNumber
 import com.nuvio.app.features.details.animeEpisodePage
 import com.nuvio.app.features.home.isAnimeContent
 import nuvio.composeapp.generated.resources.anime_episode_filler
+import nuvio.composeapp.generated.resources.anime_episode_non_filler
 import nuvio.composeapp.generated.resources.anime_episode_in_progress
 import nuvio.composeapp.generated.resources.library_watched_filter_unwatched
 import nuvio.composeapp.generated.resources.library_watched_filter_watched
@@ -792,7 +797,7 @@ private fun EpisodeHorizontalRow(
             EpisodeHorizontalCard(
                 video = episode,
                 showWatchStatus = isAnime,
-                isFiller = (episode.filler ?: episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get)) == true,
+                filler = episode.filler ?: episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get),
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -818,7 +823,7 @@ private fun EpisodeHorizontalRow(
 private fun EpisodeHorizontalCard(
     video: MetaVideo,
     showWatchStatus: Boolean,
-    isFiller: Boolean,
+    filler: Boolean?,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -917,24 +922,36 @@ private fun EpisodeHorizontalCard(
                 ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            EpisodeCodeBadge(
-                text = buildList {
-                    add(video.episodeBadge())
-                    if (isFiller) add(stringResource(Res.string.anime_episode_filler))
-                    if (showWatchStatus) {
-                        add(stringResource(when {
-                            isWatched -> Res.string.library_watched_filter_watched
-                            visibleProgressEntry != null -> Res.string.anime_episode_in_progress
-                            else -> Res.string.library_watched_filter_unwatched
-                        }))
-                    }
-                }.joinToString(" · "),
-                textSize = metrics.badgeTextSize,
-                radius = metrics.badgeRadius,
-                horizontalPadding = metrics.badgeHorizontalPadding,
-                verticalPadding = metrics.badgeVerticalPadding,
-                backgroundColor = Color.Black.copy(alpha = 0.42f),
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EpisodeCodeBadge(
+                    text = buildList {
+                        add(video.episodeBadge())
+                        if (showWatchStatus) {
+                            add(stringResource(when {
+                                isWatched -> Res.string.library_watched_filter_watched
+                                visibleProgressEntry != null -> Res.string.anime_episode_in_progress
+                                else -> Res.string.library_watched_filter_unwatched
+                            }))
+                        }
+                    }.joinToString(" · "),
+                    textSize = metrics.badgeTextSize,
+                    radius = metrics.badgeRadius,
+                    horizontalPadding = metrics.badgeHorizontalPadding,
+                    verticalPadding = metrics.badgeVerticalPadding,
+                    backgroundColor = Color.Black.copy(alpha = 0.42f),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (filler != null) {
+                    EpisodeFillerBadge(
+                        isFiller = filler,
+                        textSize = metrics.badgeTextSize,
+                        radius = metrics.badgeRadius,
+                    )
+                }
+            }
 
             Text(
                 text = localizedEpisodeTitle(video.title, video.episode) ?: video.title,
@@ -1146,6 +1163,49 @@ private fun formatEpisodeRuntime(runtimeMinutes: Int): String {
 }
 
 @Composable
+private fun EpisodeFillerBadge(
+    isFiller: Boolean,
+    textSize: androidx.compose.ui.unit.TextUnit,
+    radius: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val backgroundColor = if (isFiller) Color(0xFFFF8F00) else Color(0xFF17362A).copy(alpha = 0.92f)
+    val borderColor = if (isFiller) Color(0xFFFFD54F) else Color(0xFF52B788).copy(alpha = 0.65f)
+    val contentColor = if (isFiller) Color(0xFF1F1200) else Color(0xFFD8F3DC)
+    val shape = RoundedCornerShape((radius.value + 2f).dp)
+    val label = stringResource(
+        if (isFiller) Res.string.anime_episode_filler else Res.string.anime_episode_non_filler,
+    )
+
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(backgroundColor)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (isFiller) Icons.Rounded.PriorityHigh else Icons.Rounded.Check,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = if (isFiller) label.uppercase() else label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = if (isFiller) (textSize.value + 1f).sp else textSize,
+                fontWeight = if (isFiller) FontWeight.ExtraBold else FontWeight.SemiBold,
+                letterSpacing = if (isFiller) 0.4.sp else 0.sp,
+            ),
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun EpisodeCodeBadge(
     text: String,
     textSize: androidx.compose.ui.unit.TextUnit,
@@ -1171,6 +1231,7 @@ private fun EpisodeCodeBadge(
             ),
             color = textColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1314,17 +1375,10 @@ private fun EpisodeListCard(
                         backgroundColor = Color.Black.copy(alpha = 0.85f),
                     )
                     if (filler != null) {
-                        val colors = MaterialTheme.colorScheme
-                        EpisodeCodeBadge(
-                            text = stringResource(
-                                if (filler) Res.string.anime_episode_filler else Res.string.anime_episode_non_filler,
-                            ),
+                        EpisodeFillerBadge(
+                            isFiller = filler,
                             textSize = sizing.badgeTextSize,
                             radius = sizing.badgeRadius,
-                            horizontalPadding = sizing.badgeHorizontalPadding,
-                            verticalPadding = sizing.badgeVerticalPadding,
-                            backgroundColor = if (filler) colors.tertiaryContainer else colors.surface,
-                            textColor = if (filler) colors.onTertiaryContainer else colors.onSurface,
                         )
                     }
                 }

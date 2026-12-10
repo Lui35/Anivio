@@ -29,8 +29,16 @@ internal fun parseEpisodeFillerStatuses(response: JsonObject): Map<Int, Boolean>
         val episode = element as? JsonObject ?: return@mapNotNull null
         val number = (episode["number"] as? JsonPrimitive)?.intOrNull
             ?.takeIf { it > 0 } ?: return@mapNotNull null
-        val filler = (episode["filler"] as? JsonPrimitive)?.booleanOrNull ?: return@mapNotNull null
-        number to filler
+        val filler = (episode["filler"] as? JsonPrimitive)?.booleanOrNull
+        val recap = (episode["recap"] as? JsonPrimitive)?.booleanOrNull
+        // Episode databases like MAL/Jikan tag recap episodes separately via `recap: true`
+        // while filler guides (e.g. Black Clover Ep 29) classify them as filler.
+        val isFiller = when {
+            filler == true || recap == true -> true
+            filler == false || recap == false -> false
+            else -> return@mapNotNull null
+        }
+        number to isFiller
     }.toMap()
 
 internal object AnimeFillerRepository {

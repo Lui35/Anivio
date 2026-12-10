@@ -10,10 +10,10 @@ class AnimeFillerRepositoryTest {
     @Test
     fun keepsBothConfirmedStatusesAndLeavesMissingFlagsUnknown() {
         val response = Json.parseToJsonElement(
-            """{"data":[{"number":1,"filler":false},{"number":97,"filler":true},{"number":98},{"number":99,"filler":null}]}""",
+            """{"data":[{"number":1,"filler":false},{"number":29,"filler":false,"recap":true},{"number":97,"filler":true},{"number":98},{"number":99,"filler":null}]}""",
         ).jsonObject
 
-        assertEquals(mapOf(1 to false, 97 to true), parseEpisodeFillerStatuses(response))
+        assertEquals(mapOf(1 to false, 29 to true, 97 to true), parseEpisodeFillerStatuses(response))
     }
 
     @Test

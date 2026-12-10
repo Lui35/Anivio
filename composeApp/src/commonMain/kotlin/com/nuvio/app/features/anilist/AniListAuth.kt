@@ -77,14 +77,22 @@ internal class AniListSession(val token: String, val user: AniListUser, val expi
 private data class AniListPending(val startedAt: Long, val state: String? = null)
 
 @Serializable
+internal enum class AniListSetupMode {
+    STANDARD,
+    LIVECONTAINER,
+}
+
+@Serializable
 private data class AniListStoredAuth(
     val clientId: String = DEFAULT_ANILIST_CLIENT_ID,
+    val setupMode: AniListSetupMode = AniListSetupMode.STANDARD,
     val pending: AniListPending? = null,
     val session: AniListSession? = null,
 )
 
 internal data class AniListAuthUiState(
     val clientId: String = DEFAULT_ANILIST_CLIENT_ID,
+    val setupMode: AniListSetupMode = AniListSetupMode.STANDARD,
     val username: String? = null,
     val awaitingApproval: Boolean = false,
     val connecting: Boolean = false,
@@ -144,6 +152,23 @@ internal object AniListAuth : TrackingAuthProvider {
     override fun removeStoredProfile(profileId: Int) = synchronized(lock) {
         AniListAuthPersistence.write(profileId, null)
         if (this.profileId == profileId) clearLocalState()
+    }
+
+    fun saveClientId(clientId: String) = synchronized(lock) {
+        ensureLoaded()
+        val sanitized = clientId.filter { it in '0'..'9' }.take(10)
+        if (sanitized != stored.clientId) {
+            replace(stored.copy(clientId = sanitized), invalidate = false)
+            publish()
+        }
+    }
+
+    fun setSetupMode(setupMode: AniListSetupMode) = synchronized(lock) {
+        ensureLoaded()
+        if (setupMode != stored.setupMode) {
+            replace(stored.copy(setupMode = setupMode), invalidate = false)
+            publish()
+        }
     }
 
     fun connect(clientId: String): String? = synchronized(lock) {
@@ -279,7 +304,14 @@ internal object AniListAuth : TrackingAuthProvider {
 
     private fun publish(connecting: Boolean = false, failed: Boolean = false) {
         authenticated.value = stored.session != null
-        ui.value = AniListAuthUiState(stored.clientId, stored.session?.user?.name, stored.pending != null, connecting, failed)
+        ui.value = AniListAuthUiState(
+            clientId = stored.clientId,
+            setupMode = stored.setupMode,
+            username = stored.session?.user?.name,
+            awaitingApproval = stored.pending != null,
+            connecting = connecting,
+            failed = failed,
+        )
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()

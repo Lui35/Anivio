@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -340,7 +341,14 @@ internal fun TrackingProviderCard(
     val failedOpenBrowserMessage = stringResource(Res.string.settings_trakt_failed_open_browser)
     var browserError by rememberSaveable { mutableStateOf(false) }
     var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
-    var expanded by rememberSaveable(brand, ProfileRepository.activeProfileId) { mutableStateOf(false) }
+    var expanded by rememberSaveable(brand, ProfileRepository.activeProfileId) {
+        mutableStateOf(mode == TrackingConnectionCardMode.AWAITING_APPROVAL)
+    }
+    LaunchedEffect(mode) {
+        if (mode == TrackingConnectionCardMode.AWAITING_APPROVAL) {
+            expanded = true
+        }
+    }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(tokens.motion.normalMillis, easing = tokens.motion.standard),
