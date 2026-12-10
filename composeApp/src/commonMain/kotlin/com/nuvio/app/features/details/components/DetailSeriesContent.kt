@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +55,6 @@ import com.nuvio.app.features.details.animeEpisodeNumber
 import com.nuvio.app.features.details.animeEpisodePage
 import com.nuvio.app.features.home.isAnimeContent
 import nuvio.composeapp.generated.resources.anime_episode_filler
-import nuvio.composeapp.generated.resources.anime_episode_non_filler
 import nuvio.composeapp.generated.resources.anime_episode_in_progress
 import nuvio.composeapp.generated.resources.library_watched_filter_unwatched
 import nuvio.composeapp.generated.resources.library_watched_filter_watched
@@ -944,9 +942,8 @@ private fun EpisodeHorizontalCard(
                     backgroundColor = Color.Black.copy(alpha = 0.42f),
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (filler != null) {
+                if (filler == true) {
                     EpisodeFillerBadge(
-                        isFiller = filler,
                         textSize = metrics.badgeTextSize,
                         radius = metrics.badgeRadius,
                     )
@@ -1164,18 +1161,15 @@ private fun formatEpisodeRuntime(runtimeMinutes: Int): String {
 
 @Composable
 private fun EpisodeFillerBadge(
-    isFiller: Boolean,
     textSize: androidx.compose.ui.unit.TextUnit,
     radius: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val backgroundColor = if (isFiller) Color(0xFFFF8F00) else Color(0xFF17362A).copy(alpha = 0.92f)
-    val borderColor = if (isFiller) Color(0xFFFFD54F) else Color(0xFF52B788).copy(alpha = 0.65f)
-    val contentColor = if (isFiller) Color(0xFF1F1200) else Color(0xFFD8F3DC)
+    val backgroundColor = Color(0xFFFF8F00)
+    val borderColor = Color(0xFFFFD54F)
+    val contentColor = Color(0xFF1F1200)
     val shape = RoundedCornerShape((radius.value + 2f).dp)
-    val label = stringResource(
-        if (isFiller) Res.string.anime_episode_filler else Res.string.anime_episode_non_filler,
-    )
+    val label = stringResource(Res.string.anime_episode_filler).uppercase()
 
     Row(
         modifier = modifier
@@ -1187,17 +1181,17 @@ private fun EpisodeFillerBadge(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = if (isFiller) Icons.Rounded.PriorityHigh else Icons.Rounded.Check,
+            imageVector = Icons.Rounded.PriorityHigh,
             contentDescription = null,
             tint = contentColor,
             modifier = Modifier.size(13.dp),
         )
         Text(
-            text = if (isFiller) label.uppercase() else label,
+            text = label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = if (isFiller) (textSize.value + 1f).sp else textSize,
-                fontWeight = if (isFiller) FontWeight.ExtraBold else FontWeight.SemiBold,
-                letterSpacing = if (isFiller) 0.4.sp else 0.sp,
+                fontSize = (textSize.value + 1f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp,
             ),
             color = contentColor,
             maxLines = 1,
@@ -1374,9 +1368,8 @@ private fun EpisodeListCard(
                         verticalPadding = sizing.badgeVerticalPadding,
                         backgroundColor = Color.Black.copy(alpha = 0.85f),
                     )
-                    if (filler != null) {
+                    if (filler == true) {
                         EpisodeFillerBadge(
-                            isFiller = filler,
                             textSize = sizing.badgeTextSize,
                             radius = sizing.badgeRadius,
                         )
