@@ -34,9 +34,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.Chip
 import com.nuvio.app.core.ui.NuvioToastController
@@ -88,17 +90,27 @@ internal fun LazyListScope.pcCompanionSettingsContent(
         var showScanner by remember { mutableStateOf(false) }
         var showManualDialog by remember { mutableStateOf(false) }
         var manualInput by remember { mutableStateOf("") }
+        var manualPin by remember { mutableStateOf("") }
         var pairingInFlight by remember { mutableStateOf(false) }
+        var lastPairingError by remember { mutableStateOf<String?>(null) }
 
-        fun submitPairingInput(raw: String) {
+        fun submitPairingInput(raw: String, pin: String = "") {
             if (pairingInFlight) return
             pairingInFlight = true
+            lastPairingError = null
             scope.launch {
-                val result = PcCompanionRepository.pairFromRawInput(raw)
+                val result = PcCompanionRepository.pairFromRawInput(rawInput = raw, pinOrToken = pin)
                 pairingInFlight = false
                 result
-                    .onSuccess { message -> NuvioToastController.show(message) }
-                    .onFailure { err -> NuvioToastController.show(err.message ?: "Pairing failed") }
+                    .onSuccess { message ->
+                        lastPairingError = null
+                        NuvioToastController.show(message)
+                    }
+                    .onFailure { err ->
+                        val msg = err.message ?: "Pairing failed"
+                        lastPairingError = msg
+                        NuvioToastController.show(msg)
+                    }
             }
         }
 
@@ -112,25 +124,49 @@ internal fun LazyListScope.pcCompanionSettingsContent(
         )
 
         if (showManualDialog) {
+            val isUri = manualInput.trim().startsWith("anivio-pc://", ignoreCase = true)
             AlertDialog(
                 onDismissRequest = { showManualDialog = false },
                 title = { Text(stringResource(Res.string.settings_pc_companion_manual_title)) },
                 text = {
-                    OutlinedTextField(
-                        value = manualInput,
-                        onValueChange = { manualInput = it },
-                        placeholder = { Text(stringResource(Res.string.settings_pc_companion_manual_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = manualInput,
+                            onValueChange = { manualInput = it },
+                            label = { Text("PC Link or IP (e.g. 192.168.137.1)") },
+                            placeholder = { Text(stringResource(Res.string.settings_pc_companion_manual_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (!isUri) {
+                            OutlinedTextField(
+                                value = manualPin,
+                                onValueChange = { manualPin = it },
+                                label = {
+                                    Text(
+                                        if (uiState.isPaired) {
+                                            "Pairing PIN (optional — already paired)"
+                                        } else {
+                                            "6-digit Pairing PIN (shown on PC)"
+                                        },
+                                    )
+                                },
+                                placeholder = { Text("123456") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 },
                 confirmButton = {
                     TextButton(
                         enabled = manualInput.isNotBlank() && !pairingInFlight,
                         onClick = {
                             val raw = manualInput.trim()
+                            val pin = manualPin.trim()
                             showManualDialog = false
-                            submitPairingInput(raw)
+                            submitPairingInput(raw, pin)
                         },
                     ) {
                         Text(stringResource(Res.string.settings_pc_companion_manual_confirm))
@@ -229,6 +265,7 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                             enabled = !pairingInFlight,
                             onClick = {
                                 manualInput = uiState.lastReachableUrl.orEmpty()
+                                manualPin = ""
                                 showManualDialog = true
                             },
                         ) {
@@ -238,6 +275,7 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                             OutlinedButton(
                                 onClick = {
                                     PcCompanionRepository.unpair()
+                                    lastPairingError = null
                                     NuvioToastController.show("Unpaired from PC")
                                 },
                             ) {
@@ -250,6 +288,14 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                                 Text(stringResource(Res.string.settings_pc_companion_unpair))
                             }
                         }
+                    }
+
+                    lastPairingError?.let { errorMsg ->
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }

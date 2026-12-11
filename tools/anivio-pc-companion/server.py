@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import html
 import http.server
 import json
@@ -177,6 +178,30 @@ def resolve_ffmpeg_binaries() -> tuple[str, str]:
     return ffmpeg_bin, ffprobe_bin
 
 
+def check_hotspot_firewall_open(port: int) -> bool:
+    if os.name != "nt":
+        return True
+    try:
+        ps_cmd = (
+            f"$open = $false; "
+            f"Get-NetFirewallPortFilter -Protocol TCP -ErrorAction SilentlyContinue | "
+            f"Where-Object {{ $_.LocalPort -eq '{port}' }} | ForEach-Object {{ "
+            f"$r = Get-NetFirewallRule -AssociatedNetFirewallPortFilter $_ -ErrorAction SilentlyContinue; "
+            f"if ($r -and $r.Enabled -eq 'True' -and $r.Direction -eq 'Inbound' -and $r.Action -eq 'Allow' -and ($r.Profile.ToString() -match 'Any|Public')) {{ $open = $true }} "
+            f"}}; "
+            f"if ($open) {{ 'OPEN' }} else {{ 'BLOCKED' }}"
+        )
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out == "OPEN"
+    except Exception:
+        return True
+
+
 class CompanionStateStore:
     def __init__(self, path: Path):
         self.path = path
@@ -225,9 +250,15 @@ class CompanionStateStore:
                     return True
             return False
 
+    def pairing_pin(self) -> str:
+        digest = hashlib.sha256(self.pairing_secret.encode("utf-8")).digest()
+        return f"{int.from_bytes(digest[:4], 'big') % 1000000:06d}"
+
     def pair_device(self, device_id: str, device_name: str, presented_secret: str) -> Optional[dict]:
         with self.lock:
-            valid = secrets.compare_digest(presented_secret, self.pairing_secret)
+            valid = secrets.compare_digest(presented_secret, self.pairing_secret) or secrets.compare_digest(
+                presented_secret, self.pairing_pin()
+            )
             if not valid:
                 existing = self.paired_devices.get(device_id)
                 valid = bool(existing and secrets.compare_digest(presented_secret, str(existing.get("token") or "")))
@@ -689,8 +720,18 @@ def make_handler(
 
             if path == "/" or path == "/pair":
                 uri = state.build_pairing_uri(port)
-                svg = render_qr_svg(uri, module_px=7, border=3)
+                pin = state.pairing_pin()
+                svg = render_qr_svg(uri, module_px=6, border=4)
                 ips = detect_active_ipv4s()
+                fw_open = check_hotspot_firewall_open(port)
+                fw_banner = "" if fw_open else (
+                    '<div class="alert">'
+                    '<strong>Hotspot Firewall Warning:</strong> Windows Firewall is blocking incoming connections on '
+                    f'Public/Hotspot adapters for TCP port {port}. Close and re-run '
+                    '<code>Start-Anivio-PC-Companion.bat</code> (accept the Administrator prompt) so your iPhone can reach '
+                    '<code>192.168.137.1</code>.'
+                    '</div>'
+                )
                 ip_rows = "".join(
                     f"<li><strong>{html.escape(i['alias'])}</strong> ({html.escape(i['kind'].upper())}): "
                     f"<code>{html.escape(i['ip'])}:{port}</code></li>"
@@ -707,30 +748,44 @@ def make_handler(
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Anivio PC Companion</title>
 <style>
-  body {{ font-family: -apple-system, Segoe UI, sans-serif; background:#0e1015; color:#eef1f6; margin:0; padding:32px; }}
-  .wrap {{ max-width:860px; margin:0 auto; display:grid; grid-template-columns:300px 1fr; gap:28px; align-items:start; }}
-  .card {{ background:#171b24; border:1px solid #282f3f; border-radius:16px; padding:22px; }}
-  .qr {{ background:#fff; padding:12px; border-radius:12px; display:inline-block; }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: -apple-system, Segoe UI, sans-serif; background:#0e1015; color:#eef1f6; margin:0; padding:28px; }}
+  .alert {{ max-width:960px; margin:0 auto 20px; background:#3b161b; border:1px solid #ef4444; color:#fecaca; padding:14px 18px; border-radius:12px; line-height:1.5; }}
+  .wrap {{ max-width:960px; margin:0 auto; display:grid; grid-template-columns:minmax(320px, 380px) minmax(300px, 1fr); gap:24px; align-items:start; }}
+  @media (max-width: 780px) {{ .wrap {{ grid-template-columns: 1fr; }} }}
+  .card {{ background:#171b24; border:1px solid #282f3f; border-radius:16px; padding:22px; min-width:0; }}
+  .qr {{ background:#fff; padding:16px; border-radius:14px; display:inline-block; max-width:100%; overflow:hidden; }}
+  .qr svg {{ display:block; width:100%; max-width:296px; height:auto; }}
+  .pin-box {{ margin-top:14px; padding:10px 14px; background:#10141d; border:1px solid #2a3347; border-radius:10px; font-size:15px; }}
+  .pin-val {{ font-size:20px; font-weight:700; letter-spacing:4px; color:#60a5fa; }}
+  .copy-row {{ display:flex; gap:8px; margin-top:12px; }}
+  .copy-row input {{ flex:1; min-width:0; background:#10141d; color:#cbd5e1; border:1px solid #2a3347; border-radius:8px; padding:8px 10px; font-size:12px; }}
   code {{ background:#222836; padding:3px 7px; border-radius:6px; font-size:13px; }}
-  button {{ background:#3b82f6; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; }}
-  button.sec {{ background:#283142; margin-left:8px; }}
+  button {{ background:#3b82f6; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; white-space:nowrap; }}
+  button.sec {{ background:#283142; }}
   ul {{ padding-left:18px; line-height:1.8; }}
   h1 {{ margin-top:0; font-size:22px; }}
 </style>
 </head>
 <body>
+{fw_banner}
 <div class="wrap">
   <div class="card" style="text-align:center">
     <div class="qr">{svg}</div>
-    <p style="font-size:13px; color:#9aa4b8; margin-top:14px;">Scan inside <strong>Anivio → Settings → PC Anime4K</strong></p>
-    <button onclick="navigator.clipboard.writeText(document.getElementById('uri').value)">Copy Pairing Link</button>
-    <input id="uri" type="hidden" value="{html.escape(uri)}">
+    <p style="font-size:13px; color:#9aa4b8; margin:14px 0 6px;">Scan inside <strong>Anivio &rarr; Settings &rarr; PC Anime4K Upscaling</strong></p>
+    <div class="pin-box">Manual Pairing PIN: <span class="pin-val">{html.escape(pin)}</span></div>
+    <div class="copy-row">
+      <input id="uri" type="text" readonly value="{html.escape(uri)}" onclick="this.select()">
+      <button id="copyBtn" onclick="copyLink()">Copy Link</button>
+    </div>
   </div>
   <div class="card">
     <h1>Anivio PC Anime4K Companion</h1>
     <p><strong>GPU:</strong> {html.escape(gpu_name)} &nbsp;|&nbsp; <strong>Anime4K Shaders:</strong> {html.escape(shader_status)}</p>
+    <p><strong>Hotspot / LAN Firewall (TCP {port}):</strong> {'Open (LAN &amp; Hotspot)' if fw_open else 'Blocked on Public/Hotspot'}</p>
     <h3>Active Endpoints (Auto-Tried by Phone)</h3>
     <ul>{ip_rows}</ul>
     <h3>Paired Phones (Remembered Across Restarts)</h3>
@@ -739,6 +794,19 @@ def make_handler(
   </div>
 </div>
 <script>
+function copyLink() {{
+  var el = document.getElementById('uri');
+  var btn = document.getElementById('copyBtn');
+  var val = el.value;
+  function done() {{ btn.textContent = 'Copied!'; setTimeout(function() {{ btn.textContent = 'Copy Link'; }}, 1800); }}
+  if (navigator.clipboard && navigator.clipboard.writeText) {{
+    navigator.clipboard.writeText(val).then(done).catch(function() {{
+      el.select(); document.execCommand('copy'); done();
+    }});
+  }} else {{
+    el.select(); document.execCommand('copy'); done();
+  }}
+}}
 function revoke(id) {{
   fetch('/api/paired/' + encodeURIComponent(id), {{ method: 'DELETE' }}).then(() => location.reload());
 }}
@@ -953,6 +1021,10 @@ def main() -> None:
     uri = state.build_pairing_uri(args.port)
     print(f"\n=== Anivio PC Anime4K Companion ({gpu_name}) ===")
     print(f"Pairing Dashboard: http://127.0.0.1:{args.port}/")
+    print(f"Manual Pairing PIN: {state.pairing_pin()}")
+    if not check_hotspot_firewall_open(args.port):
+        print(f"[WARNING] Windows Firewall does NOT allow TCP {args.port} on Public/Hotspot!")
+        print("          Re-run Start-Anivio-PC-Companion.bat and click Yes on the Admin prompt.")
     for info in detect_active_ipv4s():
         print(f"  - {info['alias']} ({info['kind']}): http://{info['ip']}:{args.port}")
     print(f"Remembered paired devices: {len(state.paired_devices)}")

@@ -52,6 +52,7 @@ object PcCompanionRepository {
 
     suspend fun pairFromRawInput(
         rawInput: String,
+        pinOrToken: String = "",
         deviceName: String = "iPhone",
     ): Result<String> {
         ensureLoaded()
@@ -59,19 +60,36 @@ object PcCompanionRepository {
             ?: return Result.failure(IllegalArgumentException("Invalid QR code or PC address."))
         val current = _uiState.value
         val deviceId = current.deviceId.takeIf { it.isNotBlank() } ?: generateDeviceId()
+        val effectiveToken = parsed.token.ifBlank { pinOrToken.trim() }
 
-        if (parsed.token.isBlank()) {
-            // Manual IP/URL update while already paired, or prompt user if no token yet.
+        if (effectiveToken.isBlank()) {
             if (current.deviceToken.isBlank()) {
-                return Result.failure(IllegalArgumentException("Scan the QR code on your PC or paste the full anivio-pc:// pairing link."))
+                return Result.failure(
+                    IllegalArgumentException("Enter the 6-digit Pairing PIN shown on your PC, or paste the full anivio-pc:// link."),
+                )
             }
+            val targetUrl = parsed.endpoints.first()
             val merged = (parsed.endpoints + current.endpoints).distinct()
             updateAndPersist { it.copy(endpoints = merged) }
-            return Result.success("Added endpoint ${parsed.endpoints.first()}.")
+            val health = PcCompanionClient.probeHealth(targetUrl, current.deviceToken)
+                ?: return Result.failure(
+                    IllegalStateException("Saved $targetUrl, but could not connect. Allow TCP port 8765 on Hotspot in Windows Firewall."),
+                )
+            updateAndPersist { prev ->
+                prev.copy(
+                    serverName = health.serverName.ifBlank { prev.serverName },
+                    endpoints = (health.endpoints + prev.endpoints).distinct(),
+                    lastReachableUrl = targetUrl,
+                )
+            }
+            return Result.success("Connected to ${health.serverName.ifBlank { "Home PC" }} at $targetUrl.")
         }
 
-        val paired = PcCompanionClient.pair(parsed, deviceId = deviceId, deviceName = deviceName)
-            ?: return Result.failure(IllegalStateException("Could not reach your PC. Make sure you're on the same Wi-Fi or Windows Hotspot."))
+        val requestPairing = parsed.copy(token = effectiveToken)
+        val paired = PcCompanionClient.pair(requestPairing, deviceId = deviceId, deviceName = deviceName)
+            ?: return Result.failure(
+                IllegalStateException("Could not reach your PC. Make sure you're on the same Wi-Fi or Windows Hotspot and TCP port 8765 is allowed."),
+            )
         val (resolvedPairing, reachableUrl) = paired
         updateAndPersist { prev ->
             prev.copy(

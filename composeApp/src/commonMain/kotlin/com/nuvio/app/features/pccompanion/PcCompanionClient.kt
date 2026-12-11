@@ -12,8 +12,9 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -69,7 +70,7 @@ internal object PcCompanionClient {
     ): Pair<PcCompanionParsedPairing, String>? = withContext(Dispatchers.Default) {
         val reachable = findFirstReachableRaw(
             endpoints = parsed.endpoints,
-            timeoutMs = 2_000L,
+            timeoutMs = 5_000L,
         ) { baseUrl ->
             postPair(baseUrl, parsed.token, deviceId, deviceName)
         } ?: return@withContext null
@@ -97,10 +98,28 @@ internal object PcCompanionClient {
             preferredUrl?.takeIf { it.isNotBlank() }?.let(::add)
             endpoints.forEach { if (it != preferredUrl) add(it) }
         }
-        findFirstReachableRaw(ordered, timeoutMs = 1_200L) { baseUrl ->
+        findFirstReachableRaw(ordered, timeoutMs = 3_500L) { baseUrl ->
             getHealth(baseUrl, token).takeIf { it.ok }
         }?.first
     }
+
+    suspend fun probeHealth(baseUrl: String, token: String): PcCompanionParsedPairing? =
+        withContext(Dispatchers.Default) {
+            val clean = baseUrl.trim().trimEnd('/')
+            if (clean.isBlank() || token.isBlank()) return@withContext null
+            val health = withTimeoutOrNull(5_000L) {
+                runCatching { getHealth(clean, token).takeIf { it.ok } }.getOrNull()
+            } ?: return@withContext null
+            val discovered = health.ips
+                .mapNotNull { it.ip.trim().takeIf(String::isNotBlank) }
+                .map { ip -> normalizeCompanionEndpoint(ip, health.port) }
+            PcCompanionParsedPairing(
+                serverId = health.serverId,
+                serverName = health.hostname,
+                token = token,
+                endpoints = (listOf(clean) + discovered).distinct(),
+            )
+        }
 
     suspend fun testConnectionAndSpeed(
         endpoints: List<String>,
@@ -115,7 +134,7 @@ internal object PcCompanionClient {
             endpoints.forEach { if (it != preferredUrl) add(it) }
         }
         val healthStart = TimeSource.Monotonic.markNow()
-        val found = findFirstReachableRaw(ordered, timeoutMs = 2_000L) { baseUrl ->
+        val found = findFirstReachableRaw(ordered, timeoutMs = 5_000L) { baseUrl ->
             getHealth(baseUrl, token).takeIf { it.ok }
         } ?: return@withContext PcCompanionConnectionTestResult(
             errorMessage = "Could not reach PC on Home LAN or Hotspot. Check that Anivio PC Companion is running.",
@@ -274,9 +293,10 @@ internal object PcCompanionClient {
     ): Pair<String, T>? = coroutineScope {
         val normalized = endpoints.map { it.trim().trimEnd('/') }.filter { it.isNotBlank() }.distinct()
         if (normalized.isEmpty()) return@coroutineScope null
+        val channel = Channel<Pair<String, T>?>(capacity = normalized.size)
         val jobs = normalized.map { endpoint ->
-            async {
-                withTimeoutOrNull(timeoutMs) {
+            launch {
+                val res = withTimeoutOrNull(timeoutMs) {
                     try {
                         probe(endpoint)?.let { endpoint to it }
                     } catch (e: CancellationException) {
@@ -285,8 +305,20 @@ internal object PcCompanionClient {
                         null
                     }
                 }
+                channel.trySend(res)
             }
         }
-        jobs.awaitAll().firstOrNull { it != null }
+        var winner: Pair<String, T>? = null
+        repeat(normalized.size) {
+            val item = channel.receive()
+            if (item != null && winner == null) {
+                winner = item
+                jobs.forEach { it.cancel() }
+                channel.close()
+                return@coroutineScope winner
+            }
+        }
+        channel.close()
+        winner
     }
 }
