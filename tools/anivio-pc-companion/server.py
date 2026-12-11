@@ -360,6 +360,7 @@ class TranscodeSession:
     resolution: str
     bitrate_kbps: int
     work_dir: Path
+    audio_map: list[tuple[int, str]] = dataclasses.field(default_factory=list)
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     process: Optional[subprocess.Popen] = None
     anchor_segment: int = 0
@@ -370,7 +371,7 @@ class TranscodeSession:
     def segment_count(self) -> int:
         return max(1, int(math.ceil(self.duration_seconds / SEGMENT_SECONDS)))
 
-    def playlist_text(self) -> str:
+    def playlist_text(self, token: str = "") -> str:
         lines = [
             "#EXTM3U",
             "#EXT-X-VERSION:3",
@@ -378,13 +379,14 @@ class TranscodeSession:
             f"#EXT-X-TARGETDURATION:{SEGMENT_SECONDS}",
             "#EXT-X-MEDIA-SEQUENCE:0",
         ]
+        suffix = f"?token={urllib.parse.quote(token, safe='')}" if token else ""
         total = self.segment_count
         remaining = self.duration_seconds
         for idx in range(total):
             dur = min(float(SEGMENT_SECONDS), max(0.5, remaining))
             remaining -= dur
             lines.append(f"#EXTINF:{dur:.3f},")
-            lines.append(f"seg_{idx:05d}.ts")
+            lines.append(f"seg_{idx:05d}.ts{suffix}")
         lines.append("#EXT-X-ENDLIST")
         return "\n".join(lines) + "\n"
 
@@ -411,20 +413,90 @@ class TranscodeManager:
             for sid in stale_ids:
                 self.close_session(sid)
 
-    def probe_duration(self, url: str, headers: dict[str, str]) -> float:
-        cmd = [self.ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"]
+    @staticmethod
+    def _normalize_audio_lang(raw_lang: str, raw_title: str) -> str:
+        lang = (raw_lang or "").strip().lower()
+        title = (raw_title or "").strip().lower()
+        aliases = {
+            "ja": "jpn",
+            "jp": "jpn",
+            "jpn": "jpn",
+            "japanese": "jpn",
+            "en": "eng",
+            "eng": "eng",
+            "english": "eng",
+            "ar": "ara",
+            "ara": "ara",
+            "arabic": "ara",
+            "es": "spa",
+            "spa": "spa",
+            "spanish": "spa",
+            "fr": "fra",
+            "fre": "fra",
+            "fra": "fra",
+            "french": "fra",
+            "de": "deu",
+            "ger": "deu",
+            "deu": "deu",
+            "german": "deu",
+            "pt": "por",
+            "por": "por",
+            "it": "ita",
+            "ita": "ita",
+            "ko": "kor",
+            "kor": "kor",
+            "zh": "zho",
+            "chi": "zho",
+            "zho": "zho",
+        }
+        if lang in aliases:
+            return aliases[lang]
+        if lang and lang not in ("und", "unk", "unknown"):
+            return lang[:3]
+        if any(k in title for k in ("japan", "jpn", "nippon", "日本語")):
+            return "jpn"
+        if any(k in title for k in ("english", "eng", "dub")):
+            return "eng"
+        if any(k in title for k in ("arabic", "عربي")):
+            return "ara"
+        return "und"
+
+    def probe_stream_info(self, url: str, headers: dict[str, str]) -> tuple[float, list[tuple[int, str]]]:
+        cmd = [
+            self.ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=index,codec_type:stream_tags=language,title",
+            "-of",
+            "json",
+        ]
         header_arg = self._format_http_headers(headers)
         if header_arg:
             cmd.extend(["-headers", header_arg])
         cmd.append(url)
+        dur = 1440.0
+        audio_tracks: list[tuple[int, str]] = []
         try:
-            out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=15).strip()
-            dur = float(out)
-            if math.isfinite(dur) and dur > 1.0:
-                return dur
+            raw = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=12)
+            data = json.loads(raw)
+            fmt_dur = float((data.get("format") or {}).get("duration") or 0.0)
+            if math.isfinite(fmt_dur) and fmt_dur > 1.0:
+                dur = fmt_dur
+            ordinal = 0
+            for st in data.get("streams") or []:
+                if st.get("codec_type") == "audio":
+                    tags = st.get("tags") or {}
+                    norm = self._normalize_audio_lang(tags.get("language") or "", tags.get("title") or "")
+                    audio_tracks.append((ordinal, norm))
+                    ordinal += 1
         except Exception:
             pass
-        return 1440.0  # Safe 24m fallback when remote source hides duration
+
+        if len(audio_tracks) > 1:
+            # Put Japanese track first as default 0:a:0 while keeping all tracks switchable in-player
+            audio_tracks.sort(key=lambda item: (0 if item[1] == "jpn" else 1, item[0]))
+        return dur, audio_tracks[:6]
 
     def create_session(
         self,
@@ -441,7 +513,8 @@ class TranscodeManager:
         for old_id in list(self.sessions.keys()):
             self.close_session(old_id)
 
-        duration = known_duration_seconds if (known_duration_seconds and known_duration_seconds > 10.0) else self.probe_duration(url, headers)
+        probed_dur, audio_map = self.probe_stream_info(url, headers)
+        duration = known_duration_seconds if (known_duration_seconds and known_duration_seconds > 10.0) else probed_dur
         sid = secrets.token_hex(8)
         work_dir = Path(tempfile.mkdtemp(prefix=f"anivio_{sid}_"))
         start_idx = max(0, int(start_seconds // SEGMENT_SECONDS))
@@ -455,6 +528,7 @@ class TranscodeManager:
             resolution=resolution.upper(),
             bitrate_kbps=max(2000, min(50000, int(bitrate_kbps))),
             work_dir=work_dir,
+            audio_map=audio_map,
             anchor_segment=start_idx,
         )
         with self.lock:
@@ -490,11 +564,17 @@ class TranscodeManager:
         next_path = sess.work_dir / f"seg_{idx + 1:05d}.ts"
 
         with sess.lock:
+            ready_indices = []
+            for p in sess.work_dir.glob("seg_*.ts"):
+                try:
+                    ready_indices.append(int(p.stem.split("_")[1]))
+                except Exception:
+                    pass
+            head_idx = max(ready_indices) if ready_indices else sess.anchor_segment
             need_seek = (
                 sess.process is None
                 or idx < sess.anchor_segment
-                or idx > sess.anchor_segment + 6
-                and not seg_path.exists()
+                or (idx > max(sess.anchor_segment, head_idx) + 5 and not seg_path.exists())
             )
             if need_seek:
                 self._start_ffmpeg_at(sess, idx)
@@ -595,16 +675,23 @@ class TranscodeManager:
         header_arg = self._format_http_headers(sess.headers)
         if header_arg:
             cmd.extend(["-headers", header_arg])
+        if sess.url.lower().startswith(("http://", "https://")):
+            cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
         if seek_sec > 0:
             cmd.extend(["-ss", f"{seek_sec:.3f}"])
+        map_args = ["-i", sess.url, "-map", "0:v:0"]
+        meta_args: list[str] = []
+        if sess.audio_map:
+            for out_idx, (src_ord, lang) in enumerate(sess.audio_map):
+                map_args.extend(["-map", f"0:a:{src_ord}"])
+                if lang:
+                    meta_args.extend([f"-metadata:s:a:{out_idx}", f"language={lang}"])
+        else:
+            map_args.extend(["-map", "0:a?"])
+
         cmd.extend(
-            [
-                "-i",
-                sess.url,
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
+            map_args
+            + [
                 "-sn",
                 "-vf",
                 vf_graph,
@@ -624,6 +711,8 @@ class TranscodeManager:
                 f"{int(sess.bitrate_kbps * 1.35)}k",
                 "-bufsize",
                 f"{int(sess.bitrate_kbps * 2)}k",
+                "-g",
+                "96",
                 "-pix_fmt",
                 "yuv420p",
                 "-tag:v",
@@ -636,6 +725,9 @@ class TranscodeManager:
                 "2",
                 "-b:a",
                 "192k",
+            ]
+            + meta_args
+            + [
                 "-output_ts_offset",
                 f"{seek_sec:.3f}",
                 "-f",
@@ -666,6 +758,7 @@ class TranscodeManager:
             err = proc.stderr.read().decode("utf-8", errors="replace").strip()
             if err:
                 target.last_error = err[-500:]
+                print(f"[Anivio Companion] ffmpeg ({target.session_id}): {target.last_error}")
 
         threading.Thread(target=_capture_err, args=(sess.process, sess), daemon=True).start()
 
@@ -863,7 +956,7 @@ function revoke(id) {{
                 if not sess:
                     self._send_json(404, {"error": "Session not found"})
                     return
-                body = sess.playlist_text().encode("utf-8")
+                body = sess.playlist_text(self._bearer_token()).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.apple.mpegurl")
                 self.send_header("Content-Length", str(len(body)))
@@ -955,6 +1048,10 @@ function revoke(id) {{
                     bitrate_kbps=bitrate_kbps,
                     known_duration_seconds=float(known_dur) if known_dur else None,
                 )
+                print(
+                    f"[Anivio Companion] Session {sess.session_id} started: {title} "
+                    f"[{preset.upper()} / {resolution.upper()} @ {bitrate_kbps}kbps, start={start_sec:.1f}s]"
+                )
                 token = self._bearer_token()
                 qs = urllib.parse.urlencode({"token": token})
                 self._send_json(
@@ -998,6 +1095,12 @@ function revoke(id) {{
 class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def main() -> None:
