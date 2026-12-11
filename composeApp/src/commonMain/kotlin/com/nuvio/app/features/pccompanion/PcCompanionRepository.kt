@@ -178,8 +178,19 @@ object PcCompanionRepository {
     }
 
     fun unpair() {
+        val prev = _uiState.value
         _uiState.value = PcCompanionUiState()
         PcCompanionStorage.savePayload(null)
+        if (prev.deviceId.isNotBlank() && prev.deviceToken.isNotBlank() && prev.endpoints.isNotEmpty()) {
+            scope.launch {
+                PcCompanionClient.unpairDevice(
+                    endpoints = prev.endpoints,
+                    preferredUrl = prev.lastReachableUrl,
+                    token = prev.deviceToken,
+                    deviceId = prev.deviceId,
+                )
+            }
+        }
     }
 
     fun closeSessionAsync(baseUrl: String, sessionId: String) {

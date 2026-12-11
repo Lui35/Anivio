@@ -251,6 +251,29 @@ internal object PcCompanionClient {
         }
     }
 
+    suspend fun unpairDevice(
+        endpoints: List<String>,
+        preferredUrl: String?,
+        token: String,
+        deviceId: String,
+    ) {
+        if (endpoints.isEmpty() || token.isBlank() || deviceId.isBlank()) return
+        val ordered = buildList {
+            preferredUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            endpoints.forEach { if (it != preferredUrl) add(it) }
+        }
+        withContext(Dispatchers.Default) {
+            findFirstReachableRaw(ordered, timeoutMs = 4_000L) { baseUrl ->
+                runCatching {
+                    client.prepareRequest("${baseUrl.trimEnd('/')}/api/paired/$deviceId") {
+                        method = HttpMethod.Delete
+                        header("Authorization", "Bearer $token")
+                    }.execute { response -> response.status.value in 200..299 }
+                }.getOrNull()?.takeIf { it }
+            }
+        }
+    }
+
     private suspend fun postPair(
         baseUrl: String,
         secret: String,
