@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.10",
+          "buildVersion": "174",
+          "date": "2026-12-11T21:03:53Z",
+          "localizedDescription": "Fixed AniList implicit OAuth sign-in (`unsupported_grant_type` error),\nredesigned the AniList tracking card to match Trakt/Simkl/MDBList, added\none-tap copy for the `nuvio://auth/anilist` redirect URI, and improved\nre-linking and retry handling when browser sign-in is interrupted.\n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.10/Anivio-1.0.10.ipa",
+          "size": 85926509,
+          "sha256": "e9777bcfd77c70bc452f5c52e64181b6af0cef631cd1d4087db8c48cb5430906",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.9",
           "buildVersion": "173",
           "date": "2026-12-10T21:45:14Z",
