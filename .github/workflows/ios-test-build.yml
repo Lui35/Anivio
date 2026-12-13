@@ -27,8 +27,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  preflight:
+    name: Validate release version and notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and validate release tag
+        id: meta
+        env:
+          WILL_PUBLISH: ${{ github.event_name == 'push' || (inputs.publish && inputs.configuration == 'Release' && github.ref_name == github.event.repository.default_branch) }}
+        run: |
+          version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | head -n 1)"
+          if [[ -z "${version}" ]]; then
+            echo "MARKETING_VERSION is missing from iosApp/Configuration/Version.xcconfig." >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+          tag="v${version}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${tag}" ]]; then
+            echo "Git tag ${GITHUB_REF_NAME} does not match MARKETING_VERSION ${version}." >&2
+            exit 1
+          fi
+
+          if [[ "${WILL_PUBLISH}" == "true" ]]; then
+            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" >/dev/null 2>&1; then
+              echo "A GitHub release for ${tag} already exists. Bump MARKETING_VERSION in iosApp/Configuration/Version.xcconfig before publishing." >&2
+              exit 1
+            fi
+            if [[ "${GITHUB_EVENT_NAME}" != "push" ]] && git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
+              echo "Git tag ${tag} already exists. Bump MARKETING_VERSION in iosApp/Configuration/Version.xcconfig before publishing." >&2
+              exit 1
+            fi
+
+            eval "$(./scripts/release-metadata.sh "${GITHUB_SHA}" | grep -E '^(previous_bump)=')"
+            if [[ -n "${previous_bump:-}" ]]; then
+              ./scripts/generate-release-notes.sh \
+                --from "${previous_bump}" \
+                --to "${GITHUB_SHA}" \
+                --repository "${GITHUB_REPOSITORY}" \
+                > release-notes.md || true
+            fi
+            if [[ ! -s release-notes.md ]]; then
+              echo "Anivio ${version} release." > release-notes.md
+            fi
+            printf '\n%s\n' \
+              'This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,' \
+              'AltStore, and SideStore is documented in the repository README.' >> release-notes.md
+          fi
+
+      - name: Upload release notes
+        if: github.event_name == 'push' || (inputs.publish && inputs.configuration == 'Release' && github.ref_name == github.event.repository.default_branch)
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes-${{ github.sha }}
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Build unsigned full ${{ (inputs.configuration || 'Release') }} IPA
+    needs: preflight
     runs-on: xcode-27
     timeout-minutes: ${{ (inputs.configuration || 'Release') == 'Release' && 150 || 30 }}
     outputs:
@@ -148,6 +216,12 @@ jobs:
           name: nuvio-test-Release-ipa-${{ github.sha }}
           path: release-assets
 
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes-${{ github.sha }}
+          path: release-assets
+
       - name: Publish release
         shell: bash
         run: |
@@ -160,15 +234,13 @@ jobs:
           unzip -tq "${packages[0]}"
           ipa_path="release-assets/Anivio-${VERSION}.ipa"
           mv "${packages[0]}" "${ipa_path}"
-          cat > release-notes.md <<'EOF'
-          Fixed AniList implicit OAuth sign-in (`unsupported_grant_type` error),
-          redesigned the AniList tracking card to match Trakt/Simkl/MDBList, added
-          one-tap copy for the `nuvio://auth/anilist` redirect URI, and improved
-          re-linking and retry handling when browser sign-in is interrupted.
-
-          This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,
-          AltStore, and SideStore is documented in the repository README.
-          EOF
+          if [[ ! -s release-assets/release-notes.md ]]; then
+            printf '%s\n' \
+              "Anivio ${VERSION} release." \
+              '' \
+              'This is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,' \
+              'AltStore, and SideStore is documented in the repository README.' > release-assets/release-notes.md
+          fi
           tag="v${VERSION}"
           if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" != "${tag}" ]]; then
             echo "Git tag ${GITHUB_REF_NAME} does not match the IPA version ${VERSION}." >&2
@@ -179,7 +251,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}"
             --target "${GITHUB_SHA}"
             --title "Anivio ${VERSION}"
-            --notes-file release-notes.md
+            --notes-file release-assets/release-notes.md
             --latest
           )
           gh release create "${args[@]}"
