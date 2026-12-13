@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.12",
+          "buildVersion": "176",
+          "date": "2026-12-13T20:42:00Z",
+          "localizedDescription": "- c1acb3bc feat(pc-companion): fix subtitle AutoSync source, differentiate button states, speed up startup & add 10m PC cache (v1.0.12) @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.12/Anivio-1.0.12.ipa",
+          "size": 85951603,
+          "sha256": "a7672a1c6dad1707fce177be05c6a4b3aeee79a5abdbf8d8efec68a4b7cb267a",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.11",
           "buildVersion": "175",
           "date": "2026-12-13T10:47:40Z",
