@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.11",
+          "buildVersion": "175",
+          "date": "2026-12-13T10:47:40Z",
+          "localizedDescription": "- 6722de0a fix(player,anilist): support AniList skip intro/recap, Anime-Skip fallback, and anime meta bridging @AliFardan  \n- b8904d2f fix(companion): tokenize HLS segments, keep segment continuity, and preserve multi-audio with Japanese priority @Lui35  \n- 50a9c99e fix: revoke phone from PC state when tapping Unpair PC @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.11/Anivio-1.0.11.ipa",
+          "size": 85946321,
+          "sha256": "332170ca431315b22f656d99a966ca32af20830ccf559556d82c1f8f9fe882e3",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.10",
           "buildVersion": "174",
           "date": "2026-12-11T21:03:53Z",
