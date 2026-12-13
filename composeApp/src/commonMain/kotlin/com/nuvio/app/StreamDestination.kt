@@ -26,7 +26,9 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
+import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.details.animeEpisodeNumber
 import com.nuvio.app.features.p2p.P2pConsentDialog
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerLaunch
@@ -143,13 +145,13 @@ internal fun StreamDestination(
         val resolvedVideoId = runCatching {
             MetaDetailsRepository.fetch(metaType, metaId)
         }.getOrNull()
-            ?.videos
-            ?.firstOrNull { video ->
-                video.season == launch.seasonNumber &&
-                    video.episode == launch.episodeNumber
+            ?.let { meta ->
+                resolveMetaVideoIdForLaunch(
+                    meta = meta,
+                    seasonNumber = launch.seasonNumber,
+                    episodeNumber = launch.episodeNumber,
+                )
             }
-            ?.id
-            ?.takeIf { it.isNotBlank() }
 
         effectiveVideoId = resolvedVideoId ?: launch.videoId
         hasResolvedVideoId = true
@@ -1067,4 +1069,24 @@ internal fun StreamDestination(
             )
         }
     }
+}
+
+internal fun resolveMetaVideoIdForLaunch(
+    meta: MetaDetails,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+): String? {
+    val exact = meta.videos.firstOrNull { video ->
+        video.season == seasonNumber && video.episode == episodeNumber
+    }?.id?.takeIf { it.isNotBlank() }
+    if (exact != null) return exact
+
+    val ep = episodeNumber ?: return null
+    val allowSeasonlessFallback = seasonNumber == null || seasonNumber == 1
+    if (!allowSeasonlessFallback) return null
+
+    return meta.videos.firstOrNull { video ->
+        video.season == null &&
+            (video.episode == ep || video.animeEpisodeNumber(meta.id) == ep)
+    }?.id?.takeIf { it.isNotBlank() }
 }

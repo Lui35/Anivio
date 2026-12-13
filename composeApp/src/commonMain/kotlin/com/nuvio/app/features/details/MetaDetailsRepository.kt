@@ -133,8 +133,8 @@ object MetaDetailsRepository {
         _uiState.value = MetaDetailsUiState(isLoading = true)
 
         scope.launch {
-            val metaLookupId = resolveMetaLookupId(itemId = id, itemType = type)
-            val manifests = findReadyMetaManifests(type = type, id = metaLookupId)
+            val lookup = resolveMetaLookupTarget(itemId = id, itemType = type)
+            val manifests = lookup.manifests
 
             if (manifests.isEmpty()) {
                 val tmdbMeta = tryFetchTmdbFallbackMeta(type = type, id = id)
@@ -142,6 +142,19 @@ object MetaDetailsRepository {
                     publishLoadedMeta(
                         requestKey = requestKey,
                         meta = tmdbMeta,
+                        fallbackItemId = id,
+                        fallbackItemType = type,
+                        mdbListSettings = mdbListSettings,
+                        metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
+                    )
+                    return@launch
+                }
+
+                val aniListMeta = tryFetchAniListFallbackMeta(id = id)
+                if (aniListMeta != null) {
+                    publishLoadedMeta(
+                        requestKey = requestKey,
+                        meta = aniListMeta,
                         fallbackItemId = id,
                         fallbackItemType = type,
                         mdbListSettings = mdbListSettings,
@@ -160,14 +173,14 @@ object MetaDetailsRepository {
 
             for (manifest in manifests) {
                 val result = withContext(Dispatchers.Default) {
-                    tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false)
+                    tryFetchMeta(manifest, lookup.type, lookup.id, includeMdbList = false)
                 }
                 if (result != null) {
                     publishLoadedMeta(
                         requestKey = requestKey,
                         meta = result,
-                        fallbackItemId = metaLookupId,
-                        fallbackItemType = type,
+                        fallbackItemId = lookup.id,
+                        fallbackItemType = lookup.type,
                         mdbListSettings = mdbListSettings,
                         metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
                     )
@@ -237,12 +250,12 @@ object MetaDetailsRepository {
                 ?.also { if (cacheResult) cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = it) }
         }
 
-        val metaLookupId = resolveMetaLookupId(itemId = id, itemType = type)
-        val manifests = findReadyMetaManifests(type = type, id = metaLookupId)
+        val lookup = resolveMetaLookupTarget(itemId = id, itemType = type)
+        val manifests = lookup.manifests
 
         for (manifest in manifests) {
             val result = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-                tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false)
+                tryFetchMeta(manifest, lookup.type, lookup.id, includeMdbList = false)
             }
             if (result != null) {
                 if (cacheResult) {
@@ -378,34 +391,66 @@ object MetaDetailsRepository {
     private fun com.nuvio.app.features.addons.AddonsUiState.hasPendingEnabledAddonManifests(): Boolean =
         addons.enabledAddons().any { addon -> addon.manifest == null && addon.isRefreshing }
 
-    private suspend fun resolveMetaLookupId(itemId: String, itemType: String): String {
-        if (itemId.startsWith("anilist:")) {
-            val providers = findReadyMetaManifests(itemType, itemId)
-            if (providers.any { manifest ->
-                    manifest.resources.any { resource ->
-                        resource.name == "meta" && itemType in resource.types &&
-                            resource.idPrefixes.any { itemId.startsWith(it) }
+    private data class MetaLookupTarget(
+        val type: String,
+        val id: String,
+        val manifests: List<AddonManifest>,
+    )
+
+    private fun AddonManifest.explicitlySupportsMetaPrefix(type: String, id: String): Boolean =
+        resources.any { resource ->
+            resource.name == "meta" &&
+                type in resource.types &&
+                resource.idPrefixes.any { id.startsWith(it) }
+        }
+
+    private suspend fun resolveMetaLookupTarget(itemId: String, itemType: String): MetaLookupTarget {
+        if (itemId.isAnimeCatalogId()) {
+            val candidateTypes = if (itemType.equals("series", ignoreCase = true)) {
+                listOf(itemType, "anime")
+            } else {
+                listOf(itemType)
+            }
+            for (candidateType in candidateTypes) {
+                val directManifests = findReadyMetaManifests(candidateType, itemId)
+                if (directManifests.any { it.explicitlySupportsMetaPrefix(candidateType, itemId) }) {
+                    return MetaLookupTarget(candidateType, itemId, directManifests)
+                }
+            }
+            val aliases = AniListIds.resolve(itemId)?.contentIds.orEmpty() - itemId
+            val aliasCandidates = buildList {
+                for (candidateType in candidateTypes) {
+                    for (alias in aliases) {
+                        val manifests = findReadyMetaManifests(candidateType, alias)
+                        if (manifests.isNotEmpty()) {
+                            add(MetaLookupTarget(candidateType, alias, manifests))
+                        }
                     }
                 }
-            ) return itemId
-            val aliases = AniListIds.resolve(itemId)?.contentIds.orEmpty()
-            for (alias in aliases - itemId) {
-                if (findReadyMetaManifests(itemType, alias).isNotEmpty()) return alias
             }
-            return itemId
+            return aliasCandidates.firstOrNull { candidate ->
+                candidate.manifests.any { it.explicitlySupportsMetaPrefix(candidate.type, candidate.id) }
+            }
+                ?: aliasCandidates.firstOrNull()
+                ?: MetaLookupTarget(itemType, itemId, emptyList())
         }
-        val tmdbId = itemId
-            .takeIf { it.startsWith("tmdb:", ignoreCase = true) }
-            ?.substringAfter(':')
-            ?.substringBefore(':')
-            ?.toIntOrNull()
-            ?: return itemId
 
-        return withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-            TmdbService.tmdbToImdb(tmdbId = tmdbId, mediaType = itemType)
+        val resolvedId = if (itemId.startsWith("tmdb:", ignoreCase = true)) {
+            val tmdbId = itemId
+                .substringAfter(':')
+                .substringBefore(':')
+                .toIntOrNull()
+            if (tmdbId != null) {
+                withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+                    TmdbService.tmdbToImdb(tmdbId = tmdbId, mediaType = itemType)
+                }?.takeIf { it.isNotBlank() } ?: itemId
+            } else {
+                itemId
+            }
+        } else {
+            itemId
         }
-            ?.takeIf { it.isNotBlank() }
-            ?: itemId
+        return MetaLookupTarget(itemType, resolvedId, findReadyMetaManifests(itemType, resolvedId))
     }
 
     private suspend fun tryFetchTmdbFallbackMeta(type: String, id: String): MetaDetails? =

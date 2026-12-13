@@ -3,6 +3,9 @@ package com.nuvio.app.features.player
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
+import com.nuvio.app.features.anilist.AniListIds
+import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.servers.ServerItemRef
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.tmdb.TmdbService
@@ -403,19 +406,42 @@ internal fun PlayerScreenRuntime.tryShowParentalGuide() {
     }
 }
 
+internal fun isMetaMatchingParent(
+    meta: MetaDetails,
+    parentMetaType: String,
+    parentMetaId: String,
+): Boolean {
+    val typeMatches = meta.type == parentMetaType ||
+        (parentMetaType == "series" && meta.type == "anime") ||
+        (parentMetaType == "anime" && meta.type == "series")
+    if (!typeMatches) return false
+    return meta.id == parentMetaId ||
+        AniListIds.canonical(meta.id) == AniListIds.canonical(parentMetaId)
+}
+
+internal fun PlayerScreenRuntime.matchingPlayerMeta(): MetaDetails? =
+    playerMeta ?: metaUiState.meta?.takeIf {
+        isMetaMatchingParent(it, parentMetaType, parentMetaId)
+    }
+
 internal suspend fun PlayerScreenRuntime.resolveParentalGuideImdbId(): String? {
     val candidates = listOf(parentMetaId, activeVideoId)
     candidates.firstNotNullOfOrNull(::extractParentalGuideImdbId)?.let { return it }
     // Fallback: use imdb_id from addon meta response
-    val metaImdbId = (metaUiState.meta ?: playerMeta)
-        ?.takeIf { it.id == parentMetaId }
+    val metaImdbId = matchingPlayerMeta()
         ?.imdbId
         ?.takeIf { it.startsWith("tt") }
     if (metaImdbId != null) return metaImdbId
-    val tmdbId = candidates.firstNotNullOfOrNull(::extractParentalGuideTmdbId) ?: return null
-    return TmdbService.tmdbToImdb(
-        tmdbId = tmdbId,
-        mediaType = contentType ?: parentMetaType,
+    val tmdbId = candidates.firstNotNullOfOrNull(::extractParentalGuideTmdbId)
+    if (tmdbId != null) {
+        return TmdbService.tmdbToImdb(
+            tmdbId = tmdbId,
+            mediaType = contentType ?: parentMetaType,
+        )
+    }
+    return SkipIntroRepository.resolveAnimeImdbId(
+        videoId = activeVideoId,
+        parentMetaId = parentMetaId,
     )
 }
 

@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.player.skip.AutoSkipSegmentType
 import com.nuvio.app.features.player.skip.NextEpisodeThresholdMode
+import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.streams.StreamAutoPlayMode
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1118,6 +1119,7 @@ object PlayerSettingsRepository {
         ensureLoaded()
         if (skipIntroEnabled == enabled) return
         skipIntroEnabled = enabled
+        SkipIntroRepository.clearCache()
         publish()
         PlayerSettingsStorage.saveSkipIntroEnabled(enabled)
     }
@@ -1135,6 +1137,7 @@ object PlayerSettingsRepository {
         ensureLoaded()
         if (animeSkipEnabled == enabled) return
         animeSkipEnabled = enabled
+        SkipIntroRepository.clearCache()
         publish()
         PlayerSettingsStorage.saveAnimeSkipEnabled(enabled)
     }
@@ -1143,6 +1146,7 @@ object PlayerSettingsRepository {
         ensureLoaded()
         if (animeSkipClientId == clientId) return
         animeSkipClientId = clientId
+        SkipIntroRepository.clearCache()
         publish()
         PlayerSettingsStorage.saveAnimeSkipClientId(clientId)
     }

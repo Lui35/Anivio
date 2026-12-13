@@ -120,22 +120,14 @@ private suspend fun resolveSkipSegmentsJson(
                     contentId, videoId, requireSkipIntroEnabled = false,
                 )
             }
-            val ep = episode ?: return@withTimeoutOrNull null
-            when {
-                videoId.startsWith("mal:") -> {
-                    val malId = videoId.removePrefix("mal:").substringBefore(':')
-                    SkipIntroRepository.getSkipIntervalsForMal(malId, ep, requireSkipIntroEnabled = false, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                }
-                videoId.startsWith("kitsu:") -> {
-                    val kitsuId = videoId.removePrefix("kitsu:").substringBefore(':')
-                    SkipIntroRepository.getSkipIntervalsForKitsu(kitsuId, ep, requireSkipIntroEnabled = false, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                }
-                else -> {
-                    val imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") } ?: return@withTimeoutOrNull null
-                    val s = season ?: return@withTimeoutOrNull null
-                    SkipIntroRepository.getSkipIntervals(imdbId, s, ep, requireSkipIntroEnabled = false)
-                }
-            }
+            SkipIntroRepository.resolveEpisodeSkipIntervals(
+                videoId = videoId,
+                parentMetaId = contentId,
+                season = season,
+                episode = episode,
+                imdbFromContent = imdbFromContent,
+                requireSkipIntroEnabled = false,
+            )
         }
     }.await()
 

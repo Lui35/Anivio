@@ -53,7 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
-private const val SKIP_INTERVAL_RESOLVE_TIMEOUT_MS = 4_000L
+private const val SKIP_INTERVAL_RESOLVE_TIMEOUT_MS = 8_000L
 
 /**
  * Coarse view of the playback snapshot. The engine publishes a snapshot every 250ms, while the
@@ -132,7 +132,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
 
     LaunchedEffect(metaUiState.meta, parentMetaType, parentMetaId) {
         val currentMeta = metaUiState.meta ?: return@LaunchedEffect
-        if (currentMeta.type == parentMetaType && currentMeta.id == parentMetaId) {
+        if (isMetaMatchingParent(currentMeta, parentMetaType, parentMetaId)) {
             playerMeta = currentMeta
             playerMetaVideos = currentMeta.videos
         }
@@ -696,7 +696,10 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
     LaunchedEffect(
         activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
-        playerSettingsUiState.skipIntroEnabled, networkCondition,
+        playerSettingsUiState.skipIntroEnabled,
+        playerSettingsUiState.animeSkipEnabled,
+        playerSettingsUiState.animeSkipClientId,
+        networkCondition,
     ) {
         skipIntervals = emptyList()
         apiSkipIntervals = emptyList()
@@ -719,7 +722,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
         }
-        if (season == null || episode == null || vid == null) return@LaunchedEffect
+        if (vid == null && parentMetaId.isBlank()) return@LaunchedEffect
         // Skip intervals come from remote providers: pointless to look them up without a network.
         if (isNetworkOffline()) return@LaunchedEffect
 
@@ -727,25 +730,16 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             // Bounded so a slow provider never stalls the player.
             val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
                 val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-                    ?: (metaUiState.meta ?: playerMeta)
-                        ?.takeIf { it.id == parentMetaId }
+                    ?: matchingPlayerMeta()
                         ?.imdbId
                         ?.takeIf { it.startsWith("tt") }
-                when {
-                    vid.startsWith("mal:") -> {
-                        val malId = vid.removePrefix("mal:").substringBefore(':')
-                        SkipIntroRepository.getSkipIntervalsForMal(malId = malId, episode = episode, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                    }
-                    vid.startsWith("kitsu:") -> {
-                        val kitsuId = vid.removePrefix("kitsu:").substringBefore(':')
-                        SkipIntroRepository.getSkipIntervalsForKitsu(kitsuId = kitsuId, episode = episode, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                    }
-                    else -> SkipIntroRepository.getSkipIntervals(
-                        imdbId = vid.substringBefore(':').takeIf { it.startsWith("tt") },
-                        season = season,
-                        episode = episode,
-                    )
-                }
+                SkipIntroRepository.resolveEpisodeSkipIntervals(
+                    videoId = vid,
+                    parentMetaId = parentMetaId,
+                    season = season,
+                    episode = episode,
+                    imdbFromContent = imdbFromContent,
+                )
             }
             apiSkipIntervals = intervals ?: return@launch
             recomputeMergedSkipIntervals()
