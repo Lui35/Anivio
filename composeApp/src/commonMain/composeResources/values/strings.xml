@@ -2700,4 +2700,6 @@
     <string name="settings_pc_companion_manual_hint">anivio-pc://pair?... or 192.168.137.1</string>
     <string name="settings_pc_companion_manual_confirm">Connect</string>
     <string name="player_pc_enhance_action">Enhance with PC Anime4K</string>
+    <string name="player_pc_enhance_connecting">Connecting to PC Anime4K…</string>
+    <string name="player_pc_enhance_disconnect">Disconnect PC Anime4K</string>
 </resources>

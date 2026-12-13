@@ -43,7 +43,29 @@ internal fun PlayerScreenRuntime.buildPcEnhanceTitle(): String =
         title
     }
 
-internal fun PlayerScreenRuntime.closeActivePcEnhanceSession(clearOriginalState: Boolean = true) {
+internal fun PlayerScreenRuntime.buildPcMediaCacheKey(): String =
+    listOfNotNull(
+        parentMetaId.takeIf { it.isNotBlank() },
+        activeVideoId?.takeIf { it.isNotBlank() },
+        activeSeasonNumber?.toString(),
+        activeEpisodeNumber?.toString(),
+        activeStreamTitle.takeIf { it.isNotBlank() },
+        activeProviderName.takeIf { it.isNotBlank() },
+    ).joinToString("|")
+
+internal fun PlayerScreenRuntime.resolvedPreferredPcAudioLanguages(): List<String> {
+    val activeLang = audioTracks.firstOrNull { it.index == selectedAudioIndex }?.language
+        ?.trim()?.takeIf { it.isNotBlank() }
+    return (listOfNotNull(activeLang) + preferredAudioLanguageTargets)
+        .map { it.trim().lowercase() }
+        .filter { it.isNotBlank() }
+        .distinct()
+}
+
+internal fun PlayerScreenRuntime.closeActivePcEnhanceSession(
+    clearOriginalState: Boolean = true,
+    keepCache: Boolean = true,
+) {
     pcEnhanceJob?.cancel()
     pcEnhanceJob = null
     pcEnhanceLoading = false
@@ -52,7 +74,7 @@ internal fun PlayerScreenRuntime.closeActivePcEnhanceSession(clearOriginalState:
     pcEnhanceSessionId = null
     pcEnhanceBaseUrl = null
     if (!sid.isNullOrBlank() && !baseUrl.isNullOrBlank()) {
-        PcCompanionRepository.closeSessionAsync(baseUrl = baseUrl, sessionId = sid)
+        PcCompanionRepository.closeSessionAsync(baseUrl = baseUrl, sessionId = sid, keepCache = keepCache)
     }
     if (clearOriginalState) {
         pcEnhanceActive = false
@@ -149,16 +171,18 @@ internal fun PlayerScreenRuntime.startPcEnhanceSessionForUrl(
                 preset = state.preset,
                 resolution = state.resolution,
                 bitrateKbps = PcCompanionRepository.effectiveBitrateKbps(state),
+                mediaKey = buildPcMediaCacheKey(),
+                preferredAudio = resolvedPreferredPcAudioLanguages(),
             )
             if (activeSourceUrl != sourceUrl && activeSourceUrl != session.playlistUrl) {
-                PcCompanionRepository.closeSessionAsync(session.baseUrl, session.sessionId)
+                PcCompanionRepository.closeSessionAsync(session.baseUrl, session.sessionId, keepCache = true)
                 pcEnhanceLoading = false
                 return@launch
             }
             val oldSid = pcEnhanceSessionId
             val oldBase = pcEnhanceBaseUrl
             if (!oldSid.isNullOrBlank() && !oldBase.isNullOrBlank() && oldSid != session.sessionId) {
-                PcCompanionRepository.closeSessionAsync(oldBase, oldSid)
+                PcCompanionRepository.closeSessionAsync(oldBase, oldSid, keepCache = true)
             }
             val latestPosMs = playbackSnapshot.positionMs.takeIf { it > 0L } ?: capturedPosMs
             pcOriginalDirectUrl = sourceUrl

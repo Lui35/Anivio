@@ -29,8 +29,10 @@ from typing import Optional
 from qr_svg import render_qr_ascii, render_qr_svg
 
 DEFAULT_PORT = 8765
-SEGMENT_SECONDS = 4
-IDLE_REAP_SECONDS = 300
+SEGMENT_SECONDS = 2
+IDLE_REAP_SECONDS = 600
+GPU_IDLE_STOP_SECONDS = 120
+MAX_CACHED_SESSIONS = 4
 SPEEDTEST_BYTES = 4 * 1024 * 1024
 
 APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".anivio-companion") / "AnivioCompanion"
@@ -360,6 +362,7 @@ class TranscodeSession:
     resolution: str
     bitrate_kbps: int
     work_dir: Path
+    cache_key: str = ""
     audio_map: list[tuple[int, str]] = dataclasses.field(default_factory=list)
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     process: Optional[subprocess.Popen] = None
@@ -406,10 +409,16 @@ class TranscodeManager:
             time.sleep(20)
             now = time.time()
             stale_ids: list[str] = []
+            idle_gpu_ids: list[str] = []
             with self.lock:
                 for sid, sess in self.sessions.items():
-                    if now - sess.last_access > IDLE_REAP_SECONDS:
+                    age = now - sess.last_access
+                    if age > IDLE_REAP_SECONDS:
                         stale_ids.append(sid)
+                    elif sess.process is not None and age > GPU_IDLE_STOP_SECONDS:
+                        idle_gpu_ids.append(sid)
+            for sid in idle_gpu_ids:
+                self.suspend_session(sid)
             for sid in stale_ids:
                 self.close_session(sid)
 
@@ -461,11 +470,20 @@ class TranscodeManager:
             return "ara"
         return "und"
 
-    def probe_stream_info(self, url: str, headers: dict[str, str]) -> tuple[float, list[tuple[int, str]]]:
+    def probe_stream_info(
+        self,
+        url: str,
+        headers: dict[str, str],
+        preferred_audio: Optional[list[str]] = None,
+    ) -> tuple[float, list[tuple[int, str]]]:
         cmd = [
             self.ffprobe_bin,
             "-v",
             "error",
+            "-analyzeduration",
+            "1500000",
+            "-probesize",
+            "2000000",
             "-show_entries",
             "format=duration:stream=index,codec_type:stream_tags=language,title",
             "-of",
@@ -478,7 +496,7 @@ class TranscodeManager:
         dur = 1440.0
         audio_tracks: list[tuple[int, str]] = []
         try:
-            raw = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=12)
+            raw = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=8)
             data = json.loads(raw)
             fmt_dur = float((data.get("format") or {}).get("duration") or 0.0)
             if math.isfinite(fmt_dur) and fmt_dur > 1.0:
@@ -494,9 +512,26 @@ class TranscodeManager:
             pass
 
         if len(audio_tracks) > 1:
-            # Put Japanese track first as default 0:a:0 while keeping all tracks switchable in-player
-            audio_tracks.sort(key=lambda item: (0 if item[1] == "jpn" else 1, item[0]))
+            norm_prefs = [self._normalize_audio_lang(p, "") for p in (preferred_audio or []) if p]
+            norm_prefs = [p for p in norm_prefs if p and p != "und"]
+            if not norm_prefs:
+                norm_prefs = ["jpn"]
+
+            def _pref_rank(item: tuple[int, str]) -> tuple[int, int]:
+                lang = item[1]
+                for rank, pref in enumerate(norm_prefs):
+                    if lang == pref:
+                        return (rank, item[0])
+                if lang == "jpn":
+                    return (len(norm_prefs), item[0])
+                return (len(norm_prefs) + 1, item[0])
+
+            audio_tracks.sort(key=_pref_rank)
         return dur, audio_tracks[:6]
+
+    def _compute_cache_key(self, media_key: str, preset: str, resolution: str, bitrate_kbps: int) -> str:
+        raw = f"{media_key}|{preset.upper()}|{resolution.upper()}|{int(bitrate_kbps)}"
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
     def create_session(
         self,
@@ -508,16 +543,58 @@ class TranscodeManager:
         resolution: str,
         bitrate_kbps: int,
         known_duration_seconds: Optional[float],
-    ) -> TranscodeSession:
-        # Stop older sessions cleanly so a single GPU stays responsive during episode transitions
-        for old_id in list(self.sessions.keys()):
-            self.close_session(old_id)
+        media_key: str = "",
+        preferred_audio: Optional[list[str]] = None,
+    ) -> tuple[TranscodeSession, bool]:
+        clamped_bitrate = max(2000, min(50000, int(bitrate_kbps)))
+        cache_key = self._compute_cache_key(media_key.strip() or url, preset, resolution, clamped_bitrate)
+        start_idx = max(0, int(start_seconds // SEGMENT_SECONDS))
 
-        probed_dur, audio_map = self.probe_stream_info(url, headers)
+        cached: Optional[TranscodeSession] = None
+        other_active: list[TranscodeSession] = []
+        oldest_evict_id: Optional[str] = None
+        with self.lock:
+            for s in self.sessions.values():
+                if s.cache_key == cache_key:
+                    cached = s
+                else:
+                    other_active.append(s)
+            if cached is None and len(self.sessions) >= MAX_CACHED_SESSIONS and other_active:
+                other_active.sort(key=lambda item: item.last_access)
+                oldest_evict_id = other_active[0].session_id
+
+        # Free GPU from unrelated sessions while preserving their 10-minute segment caches
+        for other in other_active:
+            if other.session_id == oldest_evict_id:
+                self.close_session(other.session_id)
+            else:
+                self.suspend_session(other.session_id)
+
+        if cached is not None:
+            with cached.lock:
+                cached.url = url
+                cached.headers = headers
+                cached.title = title or cached.title
+                cached.last_access = time.time()
+                cached.last_error = None
+                seg_start = cached.work_dir / f"seg_{start_idx:05d}.ts"
+                if seg_start.exists() and seg_start.stat().st_size > 0:
+                    next_missing = None
+                    for probe_idx in range(start_idx + 1, min(cached.segment_count, start_idx + 12)):
+                        cand = cached.work_dir / f"seg_{probe_idx:05d}.ts"
+                        if not cand.exists() or cand.stat().st_size == 0:
+                            next_missing = probe_idx
+                            break
+                    if next_missing is not None:
+                        self._start_ffmpeg_at(cached, next_missing)
+                else:
+                    self._start_ffmpeg_at(cached, start_idx)
+            return cached, True
+
+        probed_dur, audio_map = self.probe_stream_info(url, headers, preferred_audio)
         duration = known_duration_seconds if (known_duration_seconds and known_duration_seconds > 10.0) else probed_dur
         sid = secrets.token_hex(8)
         work_dir = Path(tempfile.mkdtemp(prefix=f"anivio_{sid}_"))
-        start_idx = max(0, int(start_seconds // SEGMENT_SECONDS))
         sess = TranscodeSession(
             session_id=sid,
             url=url,
@@ -526,8 +603,9 @@ class TranscodeManager:
             duration_seconds=duration,
             preset=preset.upper(),
             resolution=resolution.upper(),
-            bitrate_kbps=max(2000, min(50000, int(bitrate_kbps))),
+            bitrate_kbps=clamped_bitrate,
             work_dir=work_dir,
+            cache_key=cache_key,
             audio_map=audio_map,
             anchor_segment=start_idx,
         )
@@ -535,7 +613,7 @@ class TranscodeManager:
             self.sessions[sid] = sess
         with sess.lock:
             self._start_ffmpeg_at(sess, start_idx)
-        return sess
+        return sess, False
 
     def get_session(self, sid: str) -> Optional[TranscodeSession]:
         with self.lock:
@@ -543,6 +621,14 @@ class TranscodeManager:
             if sess:
                 sess.last_access = time.time()
             return sess
+
+    def suspend_session(self, sid: str) -> None:
+        with self.lock:
+            sess = self.sessions.get(sid)
+        if not sess:
+            return
+        with sess.lock:
+            self._stop_process(sess)
 
     def close_session(self, sid: str) -> None:
         with self.lock:
@@ -561,38 +647,43 @@ class TranscodeManager:
             return None
 
         seg_path = sess.work_dir / f"seg_{idx:05d}.ts"
-        next_path = sess.work_dir / f"seg_{idx + 1:05d}.ts"
 
         with sess.lock:
+            if seg_path.exists() and seg_path.stat().st_size > 0:
+                if sess.process is None or sess.process.poll() is not None:
+                    for probe_idx in range(idx + 1, min(sess.segment_count, idx + 8)):
+                        cand = sess.work_dir / f"seg_{probe_idx:05d}.ts"
+                        if not cand.exists() or cand.stat().st_size == 0:
+                            self._start_ffmpeg_at(sess, probe_idx)
+                            break
+                return seg_path
+
             ready_indices = []
             for p in sess.work_dir.glob("seg_*.ts"):
                 try:
                     ready_indices.append(int(p.stem.split("_")[1]))
                 except Exception:
                     pass
-            head_idx = max(ready_indices) if ready_indices else sess.anchor_segment
+            ahead_ready = [i for i in ready_indices if i >= sess.anchor_segment]
+            head_idx = max(ahead_ready) if ahead_ready else sess.anchor_segment
             need_seek = (
                 sess.process is None
+                or sess.process.poll() is not None
                 or idx < sess.anchor_segment
-                or (idx > max(sess.anchor_segment, head_idx) + 5 and not seg_path.exists())
+                or idx > max(sess.anchor_segment, head_idx) + 6
             )
             if need_seek:
                 self._start_ffmpeg_at(sess, idx)
 
         deadline = time.time() + 18.0
-        is_last = idx == sess.segment_count - 1
         while time.time() < deadline:
             sess.last_access = time.time()
+            # `-hls_flags temp_file` writes `.tmp` and renames atomically once complete
             if seg_path.exists() and seg_path.stat().st_size > 0:
-                if next_path.exists() or is_last or (sess.process and sess.process.poll() is not None):
-                    return seg_path
-                # Fallback if muxer wrote final segment cleanly without advancing
-                time.sleep(0.15)
-                if seg_path.exists() and seg_path.stat().st_size > 0 and next_path.exists():
-                    return seg_path
+                return seg_path
             if sess.process and sess.process.poll() is not None and not seg_path.exists():
                 break
-            time.sleep(0.12)
+            time.sleep(0.06)
         return seg_path if seg_path.exists() and seg_path.stat().st_size > 0 else None
 
     def _stop_process(self, sess: TranscodeSession) -> None:
@@ -628,9 +719,10 @@ class TranscodeManager:
 
     def _start_ffmpeg_at(self, sess: TranscodeSession, start_idx: int) -> None:
         self._stop_process(sess)
-        for old_ts in sess.work_dir.glob("seg_*.ts"):
+        # Keep cached `seg_*.ts` segments across re-entries; only remove incomplete `.tmp` files.
+        for tmp_ts in sess.work_dir.glob("*.tmp"):
             try:
-                old_ts.unlink()
+                tmp_ts.unlink()
             except Exception:
                 pass
         sess.anchor_segment = start_idx
@@ -698,9 +790,9 @@ class TranscodeManager:
                 "-c:v",
                 "hevc_nvenc",
                 "-preset",
-                "p4",
+                "p2",
                 "-tune",
-                "hq",
+                "ll",
                 "-rc",
                 "vbr",
                 "-cq",
@@ -712,7 +804,7 @@ class TranscodeManager:
                 "-bufsize",
                 f"{int(sess.bitrate_kbps * 2)}k",
                 "-g",
-                "96",
+                "48",
                 "-pix_fmt",
                 "yuv420p",
                 "-tag:v",
@@ -736,6 +828,8 @@ class TranscodeManager:
                 str(SEGMENT_SECONDS),
                 "-hls_list_size",
                 "0",
+                "-hls_flags",
+                "temp_file",
                 "-start_number",
                 str(start_idx),
                 "-hls_segment_filename",
@@ -1037,8 +1131,10 @@ function revoke(id) {{
                 preset = str(payload.get("preset") or "BALANCED")
                 resolution = str(payload.get("resolution") or "P1440")
                 bitrate_kbps = int(payload.get("bitrateKbps") or 14000)
+                media_key = str(payload.get("mediaKey") or "")
+                pref_audio = [str(x) for x in (payload.get("preferredAudio") or []) if str(x).strip()]
 
-                sess = transcoder.create_session(
+                sess, cache_hit = transcoder.create_session(
                     url=url,
                     headers=headers,
                     title=title,
@@ -1047,9 +1143,12 @@ function revoke(id) {{
                     resolution=resolution,
                     bitrate_kbps=bitrate_kbps,
                     known_duration_seconds=float(known_dur) if known_dur else None,
+                    media_key=media_key,
+                    preferred_audio=pref_audio,
                 )
+                hit_tag = " [CACHE HIT]" if cache_hit else ""
                 print(
-                    f"[Anivio Companion] Session {sess.session_id} started: {title} "
+                    f"[Anivio Companion] Session {sess.session_id} started{hit_tag}: {title} "
                     f"[{preset.upper()} / {resolution.upper()} @ {bitrate_kbps}kbps, start={start_sec:.1f}s]"
                 )
                 token = self._bearer_token()
@@ -1060,6 +1159,7 @@ function revoke(id) {{
                         "sessionId": sess.session_id,
                         "playlistPath": f"/api/sessions/{sess.session_id}/playlist.m3u8?{qs}",
                         "durationSeconds": sess.duration_seconds,
+                        "cacheHit": cache_hit,
                     },
                 )
                 return
@@ -1069,12 +1169,17 @@ function revoke(id) {{
         def do_DELETE(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
             m_sess = re.fullmatch(r"/api/sessions/([a-f0-9]+)", path)
             if m_sess:
                 if not self._require_auth():
                     return
-                transcoder.close_session(m_sess.group(1))
-                self._send_json(200, {"closed": True})
+                keep_cache = (qs.get("keepCache") or ["0"])[0] in ("1", "true", "True")
+                if keep_cache:
+                    transcoder.suspend_session(m_sess.group(1))
+                else:
+                    transcoder.close_session(m_sess.group(1))
+                self._send_json(200, {"closed": not keep_cache, "cached": keep_cache})
                 return
 
             m_dev = re.fullmatch(r"/api/paired/([^/]+)", path)

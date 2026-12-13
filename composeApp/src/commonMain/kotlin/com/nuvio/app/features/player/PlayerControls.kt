@@ -541,17 +541,13 @@ private fun PlayerHeader(
                         )
                     }
                     if (onPcEnhanceClick != null) {
-                        PlayerHeaderIconButton(
-                            icon = Icons.Rounded.AutoAwesome,
-                            contentDescription = stringResource(Res.string.player_pc_enhance_action),
+                        PcEnhanceHeaderActionButton(
+                            active = pcEnhanceActive,
+                            loading = pcEnhanceLoading,
                             buttonSize = metrics.headerIconSize + 16.dp,
                             iconSize = metrics.headerIconSize,
+                            inactiveContainerColor = Color.Black.copy(alpha = 0.35f),
                             onClick = onPcEnhanceClick,
-                            tint = when {
-                                pcEnhanceActive -> MaterialTheme.colorScheme.primary
-                                pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                else -> Color.White
-                            },
                         )
                     }
                     PlayerHeaderIconButton(

@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,11 +24,13 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,6 +55,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.ui.AppIconResource
+import androidx.compose.foundation.shape.CircleShape
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.nuvioTypeScale
@@ -88,15 +93,13 @@ internal fun PlayerToolbar(
             )
         }
         if (onPcEnhanceClick != null) {
-            PlayerAction(
-                description = stringResource(Res.string.player_pc_enhance_action),
-                icon = Icons.Rounded.AutoAwesome,
+            PcEnhanceHeaderActionButton(
+                active = pcEnhanceActive,
+                loading = pcEnhanceLoading,
+                buttonSize = 48.dp,
+                iconSize = 22.dp,
+                inactiveContainerColor = Color.Transparent,
                 onClick = onPcEnhanceClick,
-                tint = when {
-                    pcEnhanceActive -> MaterialTheme.colorScheme.primary
-                    pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                    else -> Color.White
-                },
             )
         }
         PlayerAction(
@@ -215,6 +218,60 @@ internal fun PlayerControlActions(
                     style = MaterialTheme.nuvioTypeScale.bodyMd.copy(fontSize = (metrics.timeSize.value + 2).sp),
                     color = Color.White.copy(alpha = 0.9f),
                     maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PcEnhanceHeaderActionButton(
+    active: Boolean,
+    loading: Boolean,
+    buttonSize: Dp,
+    iconSize: Dp,
+    inactiveContainerColor: Color,
+    onClick: () -> Unit,
+) {
+    val contentDescription = stringResource(
+        when {
+            loading -> Res.string.player_pc_enhance_connecting
+            active -> Res.string.player_pc_enhance_disconnect
+            else -> Res.string.player_pc_enhance_action
+        },
+    )
+    val containerSize = if (active) (iconSize + 14.dp).coerceAtMost(buttonSize) else buttonSize
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(containerSize)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        active -> MaterialTheme.colorScheme.primary
+                        else -> inactiveContainerColor
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size((iconSize - 4.dp).coerceAtLeast(16.dp)),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = if (active) Icons.Rounded.LinkOff else Icons.Rounded.AutoAwesome,
+                    contentDescription = contentDescription,
+                    tint = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
+                    modifier = Modifier.size(iconSize),
                 )
             }
         }

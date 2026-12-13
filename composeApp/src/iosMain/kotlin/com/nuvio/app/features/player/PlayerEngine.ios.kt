@@ -51,6 +51,8 @@ actual fun PlatformPlayerSurface(
     sourceAudioUrl: String?,
     sourceHeaders: Map<String, String>,
     sourceResponseHeaders: Map<String, String>,
+    autoSyncSourceUrl: String?,
+    autoSyncSourceHeaders: Map<String, String>,
     clearKeys: String?,
     externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
     streamType: String?,
@@ -314,7 +316,13 @@ actual fun PlatformPlayerSurface(
     val coroutineScope = rememberCoroutineScope()
     val latestExternalSubtitles = rememberUpdatedState(externalSubtitles)
     val sanitizedSourceHeaders = remember(sourceHeaders) { sanitizePlaybackHeaders(sourceHeaders) }
-    val autoSyncCoordinator = remember(sourceUrl, sanitizedSourceHeaders, coroutineScope) {
+    val effectiveAutoSyncSourceUrl = remember(autoSyncSourceUrl, sourceUrl) {
+        autoSyncSourceUrl?.takeIf { it.isNotBlank() } ?: sourceUrl
+    }
+    val effectiveAutoSyncHeaders = remember(autoSyncSourceUrl, autoSyncSourceHeaders, sanitizedSourceHeaders) {
+        if (!autoSyncSourceUrl.isNullOrBlank()) sanitizePlaybackHeaders(autoSyncSourceHeaders) else sanitizedSourceHeaders
+    }
+    val autoSyncCoordinator = remember(effectiveAutoSyncSourceUrl, effectiveAutoSyncHeaders, coroutineScope) {
         val subtitleHeaders: (String) -> Map<String, String> = { subtitleUrl ->
             latestExternalSubtitles.value
                 .firstOrNull { it.url == subtitleUrl }
@@ -323,8 +331,8 @@ actual fun PlatformPlayerSurface(
         }
         AutoSyncMpvCoordinator(
             scope = coroutineScope,
-            sourceUrl = sourceUrl,
-            sourceHeaders = sanitizedSourceHeaders,
+            sourceUrl = effectiveAutoSyncSourceUrl,
+            sourceHeaders = effectiveAutoSyncHeaders,
             getSubtitleHeaders = subtitleHeaders,
             getPreferredLanguage = { latestPlayerSettings.value.preferredSubtitleLanguage },
             platform = IosAutoSyncMpvPlatform,
@@ -332,8 +340,8 @@ actual fun PlatformPlayerSurface(
                 createIosAudioSyncFallback(
                     scope = coroutineScope,
                     bridge = bridge,
-                    sourceUrl = sourceUrl,
-                    sourceHeaders = sanitizedSourceHeaders,
+                    sourceUrl = effectiveAutoSyncSourceUrl,
+                    sourceHeaders = effectiveAutoSyncHeaders,
                     getSubtitleHeaders = subtitleHeaders,
                 )
             },

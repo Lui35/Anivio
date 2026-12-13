@@ -193,11 +193,16 @@ object PcCompanionRepository {
         }
     }
 
-    fun closeSessionAsync(baseUrl: String, sessionId: String) {
+    fun closeSessionAsync(baseUrl: String, sessionId: String, keepCache: Boolean = true) {
         val token = _uiState.value.deviceToken
         if (baseUrl.isBlank() || sessionId.isBlank() || token.isBlank()) return
         scope.launch {
-            PcCompanionClient.closeSession(baseUrl = baseUrl, token = token, sessionId = sessionId)
+            PcCompanionClient.closeSession(
+                baseUrl = baseUrl,
+                token = token,
+                sessionId = sessionId,
+                keepCache = keepCache,
+            )
         }
     }
 

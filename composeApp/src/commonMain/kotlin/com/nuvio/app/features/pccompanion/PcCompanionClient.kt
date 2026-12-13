@@ -19,8 +19,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlin.time.TimeSource
 
@@ -199,6 +201,8 @@ internal object PcCompanionClient {
         preset: PcCompanionPreset,
         resolution: PcCompanionResolution,
         bitrateKbps: Int,
+        mediaKey: String = "",
+        preferredAudio: List<String> = emptyList(),
     ): PcCompanionSession = withContext(Dispatchers.Default) {
         val bodyJson = buildJsonObject {
             put("url", streamUrl)
@@ -210,6 +214,16 @@ internal object PcCompanionClient {
             put("preset", preset.wireKey)
             put("resolution", resolution.wireKey)
             put("bitrateKbps", bitrateKbps)
+            if (mediaKey.isNotBlank()) {
+                put("mediaKey", mediaKey)
+            }
+            if (preferredAudio.isNotEmpty()) {
+                putJsonArray("preferredAudio") {
+                    preferredAudio.forEach { lang ->
+                        if (lang.isNotBlank()) add(lang)
+                    }
+                }
+            }
             putJsonObject("headers") {
                 headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) put(k, v) }
             }
@@ -239,11 +253,17 @@ internal object PcCompanionClient {
         )
     }
 
-    suspend fun closeSession(baseUrl: String, token: String, sessionId: String) {
+    suspend fun closeSession(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+        keepCache: Boolean = true,
+    ) {
         if (baseUrl.isBlank() || token.isBlank() || sessionId.isBlank()) return
+        val suffix = if (keepCache) "?keepCache=1" else ""
         withContext(Dispatchers.Default) {
             runCatching {
-                client.prepareRequest("${baseUrl.trimEnd('/')}/api/sessions/$sessionId") {
+                client.prepareRequest("${baseUrl.trimEnd('/')}/api/sessions/$sessionId$suffix") {
                     method = HttpMethod.Delete
                     header("Authorization", "Bearer $token")
                 }.execute { /* drain */ }

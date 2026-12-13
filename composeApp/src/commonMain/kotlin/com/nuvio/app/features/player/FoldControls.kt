@@ -32,11 +32,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -233,12 +235,22 @@ internal fun FoldControls(
             }
             if (onPcEnhanceClick != null) {
                 IconTile(
-                    icon = Icons.Rounded.AutoAwesome,
-                    description = stringResource(Res.string.player_pc_enhance_action),
+                    icon = when {
+                        pcEnhanceLoading -> Icons.Rounded.Sync
+                        pcEnhanceActive -> Icons.Rounded.LinkOff
+                        else -> Icons.Rounded.AutoAwesome
+                    },
+                    description = stringResource(
+                        when {
+                            pcEnhanceLoading -> Res.string.player_pc_enhance_connecting
+                            pcEnhanceActive -> Res.string.player_pc_enhance_disconnect
+                            else -> Res.string.player_pc_enhance_action
+                        },
+                    ),
                     onClick = interact(onPcEnhanceClick),
                     tint = when {
                         pcEnhanceActive -> MaterialTheme.colorScheme.primary
-                        pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        pcEnhanceLoading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                         else -> Color.White
                     },
                 )
