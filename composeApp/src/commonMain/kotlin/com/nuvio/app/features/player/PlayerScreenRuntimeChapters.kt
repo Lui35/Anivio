@@ -39,7 +39,7 @@ internal fun PlayerScreenRuntime.selectChapter(index: Int) {
 private fun PlayerScreenRuntime.onChaptersLoaded(chapters: List<PlayerChapter>) {
     skipDetectionChapters = chapters
     skipChaptersComputedForDuration = 0L
-    if (playerSettingsUiState.skipIntroEnabled) {
+    if (playerSettingsUiState.skipIntroEnabled || playerSettingsUiState.showNextEpisodeAtOutro) {
         tryComputeChapterSkipIntervals()
     }
 }
@@ -58,7 +58,7 @@ private fun PlayerScreenRuntime.tryComputeChapterSkipIntervals(): Boolean {
  * Called from the playback tick. Retries once duration is known, then stops.
  */
 internal fun PlayerScreenRuntime.recomputeChapterSkipIntervalsIfNeeded() {
-    if (!playerSettingsUiState.skipIntroEnabled) return
+    if (!playerSettingsUiState.skipIntroEnabled && !playerSettingsUiState.showNextEpisodeAtOutro) return
     if (skipChaptersComputedForDuration > 0L) return
     tryComputeChapterSkipIntervals()
 }

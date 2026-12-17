@@ -121,6 +121,8 @@ internal fun FoldControls(
     pcEnhanceActive: Boolean = false,
     pcEnhanceLoading: Boolean = false,
     onNextEpisodeClick: (() -> Unit)?,
+    onHoldNextEpisodeClick: (() -> Unit)? = null,
+    onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     onTogglePlayback: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
@@ -218,6 +220,11 @@ internal fun FoldControls(
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
                 onNextEpisodeClick = onNextEpisodeClick?.let(interact),
+                onHoldNextEpisodeClick = onHoldNextEpisodeClick?.let(interact),
+                onNextEpisodeHoldActiveChanged = { active ->
+                    if (active) onInteraction()
+                    onNextEpisodeHoldActiveChanged(active)
+                },
                 modifier = Modifier.weight(1f),
             )
             IconTile(
@@ -386,6 +393,8 @@ private fun NowPlayingTile(
     episodeNumber: Int?,
     episodeTitle: String?,
     onNextEpisodeClick: (() -> Unit)?,
+    onHoldNextEpisodeClick: (() -> Unit)? = null,
+    onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val typeScale = MaterialTheme.nuvioTypeScale
@@ -415,17 +424,14 @@ private fun NowPlayingTile(
                 }
             }
             if (onNextEpisodeClick != null) {
-                Box(
-                    modifier = Modifier.size(48.dp).clip(TileShape).clickable(onClick = onNextEpisodeClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = stringResource(Res.string.player_next_episode),
-                        tint = Color.White,
-                        modifier = Modifier.size(NuvioTokens.Icon.lg),
-                    )
-                }
+                NextEpisodeActionButton(
+                    description = stringResource(Res.string.player_next_episode),
+                    onTap = onNextEpisodeClick,
+                    onHoldComplete = onHoldNextEpisodeClick,
+                    onHoldActiveChanged = onNextEpisodeHoldActiveChanged,
+                    iconSize = NuvioTokens.Icon.lg,
+                    shape = TileShape,
+                )
             }
         }
     }

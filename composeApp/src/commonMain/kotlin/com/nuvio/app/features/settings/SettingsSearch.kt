@@ -710,6 +710,8 @@ internal fun settingsSearchEntries(
             PlaybackSearchRow("still-watching", stringResource(Res.string.settings_playback_still_watching), stringResource(Res.string.settings_playback_still_watching_description)),
             PlaybackSearchRow("still-watching-threshold", stringResource(Res.string.settings_playback_still_watching_threshold)),
             PlaybackSearchRow("prefer-binge", stringResource(Res.string.settings_playback_prefer_binge_group), stringResource(Res.string.settings_playback_prefer_binge_group_description)),
+            PlaybackSearchRow("show-next-at-outro", stringResource(Res.string.settings_playback_show_next_at_outro), stringResource(Res.string.settings_playback_show_next_at_outro_description)),
+            PlaybackSearchRow("next-episode-filler-mode", stringResource(Res.string.settings_playback_next_episode_filler_mode), stringResource(Res.string.settings_playback_next_episode_filler_mode_skip_on_tap_description)),
             PlaybackSearchRow("threshold-mode", stringResource(Res.string.settings_playback_threshold_mode)),
             PlaybackSearchRow("threshold-percent", stringResource(Res.string.settings_playback_threshold_percentage), stringResource(Res.string.settings_playback_threshold_percentage_description)),
             PlaybackSearchRow("threshold-minutes", stringResource(Res.string.settings_playback_minutes_before_end), stringResource(Res.string.settings_playback_minutes_before_end_description)),

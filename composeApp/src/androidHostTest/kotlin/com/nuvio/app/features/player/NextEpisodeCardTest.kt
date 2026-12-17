@@ -40,6 +40,7 @@ class NextEpisodeCardTest {
     private val stillWatchingCountdown = mutableStateOf<Int?>(null)
     private var dismissals = 0
     private var plays = 0
+    private var alternatePlays = 0
     private var seeks = 0
 
     @Test
@@ -171,6 +172,115 @@ class NextEpisodeCardTest {
         compose.runOnIdle {
             assertEquals(1, dismissals)
             assertEquals(0, plays)
+        }
+    }
+
+    @Test
+    fun quickTapPlaysPrimaryCanonEpisodeWhenFillersSkipped() {
+        showFillerSkippedCard()
+        compose.onNodeWithText("Next • Skips 2 fillers").assertIsDisplayed()
+        compose.onNodeWithText("Hold 3s for filler (Ep 55)").assertIsDisplayed()
+        compose.onNodeWithText("Next • Skips 2 fillers").performTouchInput {
+            down(center)
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(1, plays)
+            assertEquals(0, alternatePlays)
+        }
+    }
+
+    @Test
+    fun holdingThreeSecondsPlaysAlternateFillerEpisode() {
+        showFillerSkippedCard()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Next • Skips 2 fillers").performTouchInput {
+            down(center)
+        }
+        compose.mainClock.advanceTimeBy(1_500L)
+        compose.runOnIdle {
+            assertEquals(0, plays)
+            assertEquals(0, alternatePlays)
+        }
+        compose.mainClock.advanceTimeBy(1_600L)
+        compose.runOnIdle {
+            assertEquals(0, plays)
+            assertEquals(1, alternatePlays)
+        }
+        compose.onNodeWithText("Next • Skips 2 fillers").performTouchInput {
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            assertEquals(0, plays)
+            assertEquals(1, alternatePlays)
+        }
+    }
+
+    @Test
+    fun releasingMidHoldCancelsWithoutPlayingEitherEpisode() {
+        showFillerSkippedCard()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Next • Skips 2 fillers").performTouchInput {
+            down(center)
+        }
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.onNodeWithText("Next • Skips 2 fillers").performTouchInput {
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, plays)
+            assertEquals(0, alternatePlays)
+        }
+    }
+
+    private fun showFillerSkippedCard() {
+        compose.setContent {
+            NuvioTheme {
+                Box(modifier = Modifier.size(640.dp, 360.dp), contentAlignment = Alignment.Center) {
+                    NextEpisodeCard(
+                        nextEpisode = NextEpisodeInfo(
+                            videoId = "mal:1:57",
+                            season = 1,
+                            episode = 57,
+                            title = "Canon episode",
+                            thumbnail = null,
+                            overview = null,
+                            released = null,
+                            hasAired = true,
+                            isWatched = false,
+                            unairedMessage = null,
+                            isFiller = false,
+                            skippedFillerCount = 2,
+                        ),
+                        alternateEpisode = NextEpisodeInfo(
+                            videoId = "mal:1:55",
+                            season = 1,
+                            episode = 55,
+                            title = "Filler episode",
+                            thumbnail = null,
+                            overview = null,
+                            released = null,
+                            hasAired = true,
+                            isWatched = false,
+                            unairedMessage = null,
+                            isFiller = true,
+                            skippedFillerCount = 0,
+                        ),
+                        visible = true,
+                        isAutoPlaySearching = false,
+                        autoPlaySourceName = null,
+                        autoPlayCountdownSec = null,
+                        stillWatchingCountdownSec = null,
+                        blurred = false,
+                        onPlayNext = { plays++ },
+                        onPlayAlternate = { alternatePlays++ },
+                        onDismiss = { dismissals++ },
+                    )
+                }
+            }
         }
     }
 

@@ -420,6 +420,17 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     if (!partyBlocksControl()) playNextEpisode()
                 }
             } else null,
+            onHoldNextEpisodeClick = if (alternateNextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
+                {
+                    if (!partyBlocksControl()) playNextEpisode(useAlternate = true)
+                }
+            } else null,
+            onNextEpisodeHoldActiveChanged = { holding ->
+                isHoldingNextEpisode = holding
+                if (holding && nextEpisodeAutoPlayAutomatic) {
+                    cancelNextEpisodeAutoPlay()
+                }
+            },
             onInteraction = { controlsActivityTick += 1 },
             showPlaybackControls = controlsVisible,
             onLockToggle = {
@@ -626,6 +637,7 @@ private fun BoxScope.RenderPlaybackOverlays(
         overlayBottomPadding = overlayBottomPadding,
         isSeries = isSeries,
         nextEpisodeInfo = nextEpisodeInfo,
+        alternateNextEpisodeInfo = alternateNextEpisodeInfo,
         showNextEpisodeCard = showNextEpisodeCard,
         nextEpisodeAutoPlaySearching = nextEpisodeAutoPlaySearching,
         nextEpisodeAutoPlaySourceName = nextEpisodeAutoPlaySourceName,
@@ -633,6 +645,17 @@ private fun BoxScope.RenderPlaybackOverlays(
         blurUnwatchedEpisodes = metaScreenSettingsUiState.blurUnwatchedEpisodes,
         onPlayNextEpisode = {
             if (!partyBlocksControl()) playNextEpisode()
+        },
+        onPlayAlternateNextEpisode = if (alternateNextEpisodeInfo?.hasAired == true) {
+            {
+                if (!partyBlocksControl()) playNextEpisode(useAlternate = true)
+            }
+        } else null,
+        onNextEpisodeHoldActiveChanged = { holding ->
+            isHoldingNextEpisode = holding
+            if (holding && nextEpisodeAutoPlayAutomatic) {
+                cancelNextEpisodeAutoPlay()
+            }
         },
         onDismissNextEpisode = {
             cancelNextEpisodeAutoPlay()

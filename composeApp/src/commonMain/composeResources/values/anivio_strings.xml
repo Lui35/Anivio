@@ -32,4 +32,21 @@
     <string name="subtitle_addon_configure_description">Configure the provider, then paste its manifest link above.</string>
     <string name="library_all_lists">All lists</string>
     <string name="library_custom_list_empty">Open a title and use Save to add it to this list.</string>
+    <string name="settings_playback_show_next_at_outro">Show prompt at outro</string>
+    <string name="settings_playback_show_next_at_outro_description">Display the Next Episode prompt when the outro starts.</string>
+    <string name="settings_playback_section_anime_fillers">ANIME FILLER</string>
+    <string name="settings_playback_next_episode_filler_mode">Filler episode button</string>
+    <string name="settings_playback_next_episode_filler_mode_skip_on_tap">Skip fillers on press</string>
+    <string name="settings_playback_next_episode_filler_mode_skip_on_tap_description">Press skips filler episodes to the next canon episode; hold 3s to play filler.</string>
+    <string name="settings_playback_next_episode_filler_mode_play_on_tap">Play fillers on press</string>
+    <string name="settings_playback_next_episode_filler_mode_play_on_tap_description">Press plays the next episode even if filler; hold 3s to skip fillers.</string>
+    <string name="settings_playback_next_episode_filler_mode_off">Off</string>
+    <string name="settings_playback_next_episode_filler_mode_off_description">Always advance to the next episode without filler detection.</string>
+    <string name="player_next_episode_skips_filler_one">Next • Skips 1 filler</string>
+    <string name="player_next_episode_skips_filler_many">Next • Skips %1$d fillers</string>
+    <string name="player_next_episode_filler_tag">Next • Filler</string>
+    <string name="player_next_episode_hold_for_filler">Hold 3s for filler (Ep %1$d)</string>
+    <string name="player_next_episode_hold_to_skip_filler">Hold 3s to skip to Ep %1$d</string>
+    <string name="player_next_episode_holding_play_filler">Playing filler Ep %1$d in %2$ds…</string>
+    <string name="player_next_episode_holding_skip_filler">Skipping to Ep %1$d in %2$ds…</string>
 </resources>

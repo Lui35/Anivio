@@ -575,23 +575,31 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     controlsVisible = true
 }
 
-internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
+internal fun PlayerScreenRuntime.playNextEpisode(
+    automatic: Boolean = false,
+    useAlternate: Boolean = false,
+) {
+    if (!automatic && nextEpisodeAutoPlayAutomatic) {
+        cancelNextEpisodeAutoPlay()
+    }
     if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) return
     nextEpisodePreloadTriggered = false
     val playbackKey = activePlaybackKey
-    val nextVideoId = nextEpisodeInfo?.takeIf { it.hasAired }?.videoId ?: return
+    val targetEpisodeInfo = (if (useAlternate) alternateNextEpisodeInfo else nextEpisodeInfo)
+        ?.takeIf { it.hasAired } ?: return
+    val nextVideoId = targetEpisodeInfo.videoId
     fun isCurrentRequest(): Boolean = playbackKey == activePlaybackKey &&
-        nextEpisodeInfo?.videoId == nextVideoId &&
+        (if (useAlternate) alternateNextEpisodeInfo?.videoId else nextEpisodeInfo?.videoId) == nextVideoId &&
         (!automatic || (
             playerSettingsUiState.streamAutoPlayNextEpisodeEnabled &&
-                !nextEpisodeCardDismissed && isAtNextEpisodeThreshold()
+                !nextEpisodeCardDismissed && isAtNextEpisodeAutoPlayThreshold()
             ))
     if (!isCurrentRequest()) return
     nextEpisodeAutoPlayAutomatic = automatic
 
     scope.launchPlayerNextEpisodeAutoPlay(
         previousJob = nextEpisodeAutoPlayJob,
-        nextEpisodeInfo = nextEpisodeInfo,
+        nextEpisodeInfo = targetEpisodeInfo,
         allEpisodes = playerMetaVideos,
         parentMetaId = parentMetaId,
         parentMetaType = parentMetaType,

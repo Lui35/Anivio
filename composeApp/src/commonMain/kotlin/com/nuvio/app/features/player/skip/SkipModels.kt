@@ -21,11 +21,22 @@ data class NextEpisodeInfo(
     val hasAired: Boolean,
     val isWatched: Boolean,
     val unairedMessage: String?,
+    val isFiller: Boolean = false,
+    val skippedFillerCount: Int = 0,
 )
 
 enum class NextEpisodeThresholdMode {
     PERCENTAGE,
     MINUTES_BEFORE_END,
+}
+
+enum class NextEpisodeFillerMode {
+    /** Tap skips filler episodes to the next canon episode; hold 3s to play filler. */
+    SKIP_ON_TAP,
+    /** Tap plays the immediate next episode even if filler; hold 3s to skip fillers. */
+    PLAY_ON_TAP,
+    /** Always advance to the immediate next episode without filler detection. */
+    OFF,
 }
 
 // --- IntroDb API response models ---
