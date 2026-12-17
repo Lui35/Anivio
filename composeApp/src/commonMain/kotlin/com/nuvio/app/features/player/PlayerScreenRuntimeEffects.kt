@@ -930,7 +930,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         val includeRecap = metaScreenSettingsUiState.includeRecapAsFiller
         val lookedUpByVideoId = mutableMapOf<String, Boolean>()
         val directPages = mutableMapOf<Int, Map<Int, Boolean>>()
-        val simklMalIdsBySeason = mutableMapOf<Int, Int?>()
+        val simklIdsBySeason = mutableMapOf<Int, SimklIdResolver.ResolvedIds?>()
+        val simklEpisodeMappingById = mutableMapOf<Long, List<SimklIdResolver.EpisodeMapping>>()
         val malPages = mutableMapOf<Pair<Int, Int>, Map<Int, Boolean>>()
         val imdbId = parentMetaId.takeIf { it.startsWith("tt") }
             ?: matchingPlayerMeta()?.imdbId?.takeIf { it.startsWith("tt") }
@@ -951,15 +952,21 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             } else if (imdbId != null && candidate.season != null && candidate.episode != null) {
                 val candSeason = candidate.season
                 val candEp = candidate.episode
-                val malId = simklMalIdsBySeason.getOrPut(candSeason) {
-                    SimklIdResolver.resolveIdsForImdbEpisode(imdbId, candSeason, candEp)?.mal
+                val simklIds = simklIdsBySeason.getOrPut(candSeason) {
+                    SimklIdResolver.resolveIdsForImdbEpisode(imdbId, candSeason, candEp)
                 }
+                val malId = simklIds?.mal?.toIntOrNull()
                 if (malId != null) {
-                    val page = animeEpisodePage(candEp)
+                    val mappedEp = simklEpisodeMappingById.getOrPut(simklIds.simklId) {
+                        SimklIdResolver.getEpisodeMapping(simklIds.simklId, simklIds.type)
+                    }.firstOrNull {
+                        it.tvdbSeason == candSeason && it.tvdbEpisode == candEp
+                    }?.animeEpisode ?: candEp
+                    val page = animeEpisodePage(mappedEp)
                     val pageMap = malPages.getOrPut(malId to page) {
                         AnimeFillerRepository.lookupByMalId(malId, page, includeRecap = includeRecap)
                     }
-                    pageMap[candEp]
+                    pageMap[mappedEp]
                 } else null
             } else null
 
