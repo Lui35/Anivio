@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.player.skip.AutoSkipSegmentType
+import com.nuvio.app.features.player.skip.NextEpisodeFillerMode
 import com.nuvio.app.features.player.skip.NextEpisodeThresholdMode
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.streams.StreamAutoPlayMode
@@ -106,6 +107,8 @@ data class PlayerSettingsUiState(
     val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
     val nextEpisodeThresholdPercent: Float = 99f,
     val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
+    val showNextEpisodeAtOutro: Boolean = true,
+    val nextEpisodeFillerMode: NextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP,
     val preloadNextEpisodeSources: Boolean = false,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
@@ -225,6 +228,8 @@ object PlayerSettingsRepository {
     private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
     private var nextEpisodeThresholdPercent = 99f
     private var nextEpisodeThresholdMinutesBeforeEnd = 2f
+    private var showNextEpisodeAtOutro = true
+    private var nextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP
     private var preloadNextEpisodeSources = false
     private var stillWatchingEnabled = false
     private var stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
@@ -332,6 +337,8 @@ object PlayerSettingsRepository {
         nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
         nextEpisodeThresholdPercent = 99f
         nextEpisodeThresholdMinutesBeforeEnd = 2f
+        showNextEpisodeAtOutro = true
+        nextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP
         preloadNextEpisodeSources = false
         stillWatchingEnabled = false
         stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
@@ -512,6 +519,10 @@ object PlayerSettingsRepository {
             ?: NextEpisodeThresholdMode.PERCENTAGE
         nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
         nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: 2f
+        showNextEpisodeAtOutro = PlayerSettingsStorage.loadShowNextEpisodeAtOutro() ?: true
+        nextEpisodeFillerMode = PlayerSettingsStorage.loadNextEpisodeFillerMode()
+            ?.let { runCatching { NextEpisodeFillerMode.valueOf(it) }.getOrNull() }
+            ?: NextEpisodeFillerMode.SKIP_ON_TAP
         preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
         stillWatchingEnabled = PlayerSettingsStorage.loadStillWatchingEnabled() ?: false
         stillWatchingEpisodeThreshold = (
@@ -1223,6 +1234,22 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveNextEpisodeThresholdMinutesBeforeEnd(minutes)
     }
 
+    fun setShowNextEpisodeAtOutro(enabled: Boolean) {
+        ensureLoaded()
+        if (showNextEpisodeAtOutro == enabled) return
+        showNextEpisodeAtOutro = enabled
+        publish()
+        PlayerSettingsStorage.saveShowNextEpisodeAtOutro(enabled)
+    }
+
+    fun setNextEpisodeFillerMode(mode: NextEpisodeFillerMode) {
+        ensureLoaded()
+        if (nextEpisodeFillerMode == mode) return
+        nextEpisodeFillerMode = mode
+        publish()
+        PlayerSettingsStorage.saveNextEpisodeFillerMode(mode.name)
+    }
+
     fun setPreloadNextEpisodeSources(enabled: Boolean) {
         ensureLoaded()
         if (preloadNextEpisodeSources == enabled) return
@@ -1523,6 +1550,8 @@ object PlayerSettingsRepository {
             nextEpisodeThresholdMode = nextEpisodeThresholdMode,
             nextEpisodeThresholdPercent = nextEpisodeThresholdPercent,
             nextEpisodeThresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEnd,
+            showNextEpisodeAtOutro = showNextEpisodeAtOutro,
+            nextEpisodeFillerMode = nextEpisodeFillerMode,
             preloadNextEpisodeSources = preloadNextEpisodeSources,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodeThreshold = stillWatchingEpisodeThreshold,

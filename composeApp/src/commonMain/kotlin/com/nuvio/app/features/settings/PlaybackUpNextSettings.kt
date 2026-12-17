@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.player.MAX_STILL_WATCHING_EPISODE_THRESHOLD
 import com.nuvio.app.features.player.MIN_STILL_WATCHING_EPISODE_THRESHOLD
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.skip.NextEpisodeFillerMode
 import com.nuvio.app.features.streams.StreamAutoPlayMode
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -111,6 +112,14 @@ internal fun PlaybackUpNextSettings(
                     checked = settings.preloadNextEpisodeSources,
                     isTablet = isTablet,
                     onCheckedChange = PlayerSettingsRepository::setPreloadNextEpisodeSources,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.settings_playback_show_next_at_outro),
+                    description = stringResource(Res.string.settings_playback_show_next_at_outro_description),
+                    checked = settings.showNextEpisodeAtOutro,
+                    isTablet = isTablet,
+                    onCheckedChange = PlayerSettingsRepository::setShowNextEpisodeAtOutro,
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 var showThresholdModeDialog by remember { mutableStateOf(false) }
@@ -233,6 +242,30 @@ internal fun PlaybackUpNextSettings(
                 }
             }
         }
+        SettingsSection(
+            title = stringResource(Res.string.settings_playback_section_anime_fillers),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                var showFillerModeDialog by remember { mutableStateOf(false) }
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.settings_playback_next_episode_filler_mode),
+                    description = stringResource(settings.nextEpisodeFillerMode.descriptionRes),
+                    isTablet = isTablet,
+                    onClick = { showFillerModeDialog = true },
+                )
+                if (showFillerModeDialog) {
+                    NextEpisodeFillerModeDialog(
+                        selected = settings.nextEpisodeFillerMode,
+                        onSelect = {
+                            PlayerSettingsRepository.setNextEpisodeFillerMode(it)
+                            showFillerModeDialog = false
+                        },
+                        onDismiss = { showFillerModeDialog = false },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -281,4 +314,47 @@ private val com.nuvio.app.features.player.skip.NextEpisodeThresholdMode.labelRes
             Res.string.settings_playback_threshold_mode_percentage
         com.nuvio.app.features.player.skip.NextEpisodeThresholdMode.MINUTES_BEFORE_END ->
             Res.string.settings_playback_threshold_mode_minutes_before_end
+    }
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun NextEpisodeFillerModeDialog(
+    selected: NextEpisodeFillerMode,
+    onSelect: (NextEpisodeFillerMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DialogSurface(
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.settings_playback_next_episode_filler_mode),
+    ) {
+        NextEpisodeFillerMode.entries.forEach { mode ->
+            DialogOption(
+                text = stringResource(mode.labelRes),
+                description = stringResource(mode.descriptionRes),
+                selected = mode == selected,
+                onClick = { onSelect(mode) },
+            )
+        }
+
+        DialogButtons {
+            DialogButton(
+                text = stringResource(Res.string.action_done),
+                onClick = onDismiss,
+            )
+        }
+    }
+}
+
+private val NextEpisodeFillerMode.labelRes: StringResource
+    get() = when (this) {
+        NextEpisodeFillerMode.SKIP_ON_TAP -> Res.string.settings_playback_next_episode_filler_mode_skip_on_tap
+        NextEpisodeFillerMode.PLAY_ON_TAP -> Res.string.settings_playback_next_episode_filler_mode_play_on_tap
+        NextEpisodeFillerMode.OFF -> Res.string.settings_playback_next_episode_filler_mode_off
+    }
+
+private val NextEpisodeFillerMode.descriptionRes: StringResource
+    get() = when (this) {
+        NextEpisodeFillerMode.SKIP_ON_TAP -> Res.string.settings_playback_next_episode_filler_mode_skip_on_tap_description
+        NextEpisodeFillerMode.PLAY_ON_TAP -> Res.string.settings_playback_next_episode_filler_mode_play_on_tap_description
+        NextEpisodeFillerMode.OFF -> Res.string.settings_playback_next_episode_filler_mode_off_description
     }

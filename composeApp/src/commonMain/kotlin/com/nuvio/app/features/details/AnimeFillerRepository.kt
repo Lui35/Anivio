@@ -72,29 +72,45 @@ internal object AnimeFillerRepository {
         val animeId = parentId.substringAfter(':').toIntOrNull()?.takeIf { it > 0 }
             ?: return@withLock emptyMap()
 
-        val key = parentId to page
+        val malId = if (provider == "mal") animeId else mappedIds[parentId] ?: run {
+            try {
+                val mapping = getObject("https://api.ani.zip/mappings?${provider}_id=$animeId")
+                val ids = mapping["mappings"] as? JsonObject
+                val id = (ids?.get("mal_id") as? JsonPrimitive)?.intOrNull
+                    ?.takeIf { it > 0 }
+                if (id != null) {
+                    if (mappedIds.size >= 64) mappedIds.clear()
+                    mappedIds[parentId] = id
+                }
+                id
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return@withLock emptyMap()
+
+        lookupByMalIdLocked(malId = malId, page = page, includeRecap = includeRecap)
+    }
+
+    suspend fun lookupByMalId(malId: Int, page: Int, includeRecap: Boolean = true): Map<Int, Boolean> =
+        if (malId <= 0) emptyMap() else lock.withLock {
+            lookupByMalIdLocked(malId = malId, page = page, includeRecap = includeRecap)
+        }
+
+    private suspend fun lookupByMalIdLocked(
+        malId: Int,
+        page: Int,
+        includeRecap: Boolean,
+    ): Map<Int, Boolean> {
+        val key = "mal:$malId" to page
         val classifications = pages[key]
             ?.takeIf { it.retryAt?.hasPassedNow() != true }
             ?.classifications
             ?: run {
                 val fetched = try {
-                    val malId = if (provider == "mal") animeId else mappedIds[parentId] ?: run {
-                        val mapping = getObject("https://api.ani.zip/mappings?${provider}_id=$animeId")
-                        val ids = mapping["mappings"] as? JsonObject
-                        val id = (ids?.get("mal_id") as? JsonPrimitive)?.intOrNull
-                            ?.takeIf { it > 0 }
-                        if (id != null) {
-                            if (mappedIds.size >= 64) mappedIds.clear()
-                            mappedIds[parentId] = id
-                        }
-                        id
-                    }
-                    if (malId == null) {
-                        emptyMap()
-                    } else {
-                        val response = getObject("https://jikan.lucashdo.com/v1/anime/$malId/episodes?page=$page")
-                        parseEpisodeFillerClassifications(response)
-                    }
+                    val response = getObject("https://jikan.lucashdo.com/v1/anime/$malId/episodes?page=$page")
+                    parseEpisodeFillerClassifications(response)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -106,7 +122,7 @@ internal object AnimeFillerRepository {
                 pages[key] = CachedPage(fetched, retryAt)
                 fetched
             }
-        classifications.mapNotNull { (number, classification) ->
+        return classifications.mapNotNull { (number, classification) ->
             classification.isFiller(includeRecap)?.let { number to it }
         }.toMap()
     }

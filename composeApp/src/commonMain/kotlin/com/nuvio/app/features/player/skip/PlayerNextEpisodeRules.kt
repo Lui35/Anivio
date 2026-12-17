@@ -3,7 +3,23 @@ package com.nuvio.app.features.player.skip
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 
+data class NextEpisodeResolution(
+    val primary: MetaVideo?,
+    val alternate: MetaVideo? = null,
+    val primaryIsFiller: Boolean = false,
+    val alternateIsFiller: Boolean = false,
+    val skippedFillerCount: Int = 0,
+)
+
 object PlayerNextEpisodeRules {
+
+    fun sortedSeriesEpisodes(videos: List<MetaVideo>): List<MetaVideo> =
+        videos
+            .filter { it.season != null && it.episode != null }
+            .sortedWith(
+                compareBy<MetaVideo> { it.season ?: Int.MAX_VALUE }
+                    .thenBy { it.episode ?: Int.MAX_VALUE }
+            )
 
     fun resolveNextEpisode(
         videos: List<MetaVideo>,
@@ -11,18 +27,90 @@ object PlayerNextEpisodeRules {
         currentEpisode: Int?,
     ): MetaVideo? {
         if (currentSeason == null || currentEpisode == null) return null
-        val sortedEpisodes = videos
-            .filter { it.season != null && it.episode != null }
-            .sortedWith(
-                compareBy<MetaVideo> { it.season ?: Int.MAX_VALUE }
-                    .thenBy { it.episode ?: Int.MAX_VALUE }
-            )
-
+        val sortedEpisodes = sortedSeriesEpisodes(videos)
         val currentIndex = sortedEpisodes.indexOfFirst {
             it.season == currentSeason && it.episode == currentEpisode
         }
         if (currentIndex < 0) return null
         return sortedEpisodes.getOrNull(currentIndex + 1)
+    }
+
+    fun resolveNextEpisodeWithFiller(
+        videos: List<MetaVideo>,
+        currentSeason: Int?,
+        currentEpisode: Int?,
+        mode: NextEpisodeFillerMode,
+        isFiller: (MetaVideo) -> Boolean,
+    ): NextEpisodeResolution {
+        if (currentSeason == null || currentEpisode == null) return NextEpisodeResolution(primary = null)
+        val sortedEpisodes = sortedSeriesEpisodes(videos)
+        val currentIndex = sortedEpisodes.indexOfFirst {
+            it.season == currentSeason && it.episode == currentEpisode
+        }
+        if (currentIndex < 0) return NextEpisodeResolution(primary = null)
+        val immediateNext = sortedEpisodes.getOrNull(currentIndex + 1)
+            ?: return NextEpisodeResolution(primary = null)
+
+        if (mode == NextEpisodeFillerMode.OFF) {
+            return NextEpisodeResolution(primary = immediateNext)
+        }
+
+        val immediateIsFiller = isFiller(immediateNext)
+        if (!immediateIsFiller) {
+            return NextEpisodeResolution(primary = immediateNext)
+        }
+
+        var fillerCount = 0
+        var firstCanon: MetaVideo? = null
+        for (idx in (currentIndex + 1) until sortedEpisodes.size) {
+            val candidate = sortedEpisodes[idx]
+            if (isFiller(candidate)) {
+                fillerCount++
+            } else {
+                firstCanon = candidate
+                break
+            }
+        }
+
+        if (firstCanon == null) {
+            return NextEpisodeResolution(
+                primary = immediateNext,
+                primaryIsFiller = true,
+            )
+        }
+
+        return when (mode) {
+            NextEpisodeFillerMode.SKIP_ON_TAP -> NextEpisodeResolution(
+                primary = firstCanon,
+                alternate = immediateNext,
+                primaryIsFiller = false,
+                alternateIsFiller = true,
+                skippedFillerCount = fillerCount,
+            )
+            NextEpisodeFillerMode.PLAY_ON_TAP -> NextEpisodeResolution(
+                primary = immediateNext,
+                alternate = firstCanon,
+                primaryIsFiller = true,
+                alternateIsFiller = false,
+                skippedFillerCount = fillerCount,
+            )
+            NextEpisodeFillerMode.OFF -> NextEpisodeResolution(primary = immediateNext)
+        }
+    }
+
+    fun isInsideOutroSegment(
+        positionMs: Long,
+        skipIntervals: List<SkipInterval>,
+    ): Boolean {
+        if (positionMs < 0L) return false
+        val positionSec = positionMs / 1_000.0
+        return skipIntervals.any { interval ->
+            interval.type.trim().lowercase() in OUTRO_SEGMENT_TYPES &&
+                interval.startTime.isFinite() &&
+                interval.startTime >= 0.0 &&
+                positionSec >= interval.startTime &&
+                (!interval.endTime.isFinite() || interval.endTime > interval.startTime && positionSec < interval.endTime)
+        }
     }
 
     fun shouldShowNextEpisodeCard(
@@ -32,15 +120,38 @@ object PlayerNextEpisodeRules {
         thresholdMode: NextEpisodeThresholdMode,
         thresholdPercent: Float,
         thresholdMinutesBeforeEnd: Float,
+        showAtOutro: Boolean = true,
     ): Boolean {
         if (isShortPlaceholderDuration(durationMs)) return false
-        val outroSegments = skipIntervals.filter { it.type in OUTRO_SEGMENT_TYPES }
+        if (showAtOutro && durationMs > 0L && isInsideOutroSegment(positionMs, skipIntervals)) {
+            return true
+        }
+        return shouldAutoPlayNextEpisode(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            skipIntervals = skipIntervals,
+            thresholdMode = thresholdMode,
+            thresholdPercent = thresholdPercent,
+            thresholdMinutesBeforeEnd = thresholdMinutesBeforeEnd,
+        )
+    }
+
+    fun shouldAutoPlayNextEpisode(
+        positionMs: Long,
+        durationMs: Long,
+        skipIntervals: List<SkipInterval>,
+        thresholdMode: NextEpisodeThresholdMode,
+        thresholdPercent: Float,
+        thresholdMinutesBeforeEnd: Float,
+    ): Boolean {
+        if (isShortPlaceholderDuration(durationMs)) return false
+        val outroSegments = skipIntervals.filter { it.type.trim().lowercase() in OUTRO_SEGMENT_TYPES }
 
         if (outroSegments.isNotEmpty()) {
             if (durationMs <= 0L) return false
 
-            // Use the same post-credits detection as the skip button so the
-            // next-episode card never appears over a post-credits scene.
+            // Use the same post-credits detection as the skip button so auto-play
+            // never cuts off a post-credits scene.
             val latestOutro = outroSegments.maxByOrNull { it.endTime }
             val postCreditsScene = latestOutro?.findFollowingPostCreditsScene(skipIntervals, durationMs)
 
@@ -147,7 +258,7 @@ object PlayerNextEpisodeRules {
         return d1.compareTo(d2)
     }
 
-    val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed")
+    val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed", "credits", "ending")
 
     private const val POST_CREDITS_GAP_MS = 5_000L
 
@@ -155,7 +266,7 @@ object PlayerNextEpisodeRules {
         intervals: List<SkipInterval>,
         durationMs: Long,
     ): SkipInterval? {
-        if (type !in OUTRO_SEGMENT_TYPES) return null
+        if (type.trim().lowercase() !in OUTRO_SEGMENT_TYPES) return null
         val explicit = intervals.filter {
             it.type.trim().lowercase() == "post-credits" &&
                 it.startTime.isFinite() && it.endTime.isFinite() &&

@@ -2,6 +2,8 @@ package com.nuvio.app.features.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,10 +48,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -59,8 +68,10 @@ import androidx.compose.foundation.shape.CircleShape
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.nuvioTypeScale
+import com.nuvio.app.features.player.skip.rememberNextEpisodeHoldState
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
 
 @Composable
 internal fun PlayerToolbar(
@@ -134,6 +145,8 @@ internal fun PlayerControlActions(
     onEpisodesClick: (() -> Unit)?,
     onChaptersClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
+    onHoldNextEpisodeClick: (() -> Unit)? = null,
+    onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     onSpeedClick: () -> Unit,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
@@ -176,16 +189,37 @@ internal fun PlayerControlActions(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 actions.take(if (expanded) actions.size else 5).forEach { action ->
-                    PlayerAction(
-                        description = action.description,
-                        onClick = {
-                            onInteraction()
-                            action.onClick()
-                        },
-                        icon = action.icon,
-                        painter = action.painter,
-                        iconSize = action.iconSize,
-                    )
+                    if (action.isNextEpisode) {
+                        NextEpisodeActionButton(
+                            description = action.description,
+                            onTap = {
+                                onInteraction()
+                                action.onClick()
+                            },
+                            onHoldComplete = onHoldNextEpisodeClick?.let { hold ->
+                                {
+                                    onInteraction()
+                                    hold()
+                                }
+                            },
+                            onHoldActiveChanged = { active ->
+                                if (active) onInteraction()
+                                onNextEpisodeHoldActiveChanged(active)
+                            },
+                            iconSize = action.iconSize,
+                        )
+                    } else {
+                        PlayerAction(
+                            description = action.description,
+                            onClick = {
+                                onInteraction()
+                                action.onClick()
+                            },
+                            icon = action.icon,
+                            painter = action.painter,
+                            iconSize = action.iconSize,
+                        )
+                    }
                 }
                 if (hasOverflow) {
                     PlayerAction(
@@ -279,6 +313,88 @@ internal fun PcEnhanceHeaderActionButton(
 }
 
 @Composable
+internal fun NextEpisodeActionButton(
+    description: String,
+    onTap: () -> Unit,
+    onHoldComplete: (() -> Unit)?,
+    onHoldActiveChanged: (Boolean) -> Unit = {},
+    iconSize: Dp = 40.dp,
+    shape: Shape = CircleShape,
+) {
+    val hasHoldAction = onHoldComplete != null
+    val holdState = rememberNextEpisodeHoldState(
+        enabled = true,
+        hasHoldAction = hasHoldAction,
+        onHoldComplete = { onHoldComplete?.invoke() },
+        onHoldActiveChanged = onHoldActiveChanged,
+    )
+    val currentOnTap by androidx.compose.runtime.rememberUpdatedState(onTap)
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(shape)
+            .pointerInput(hasHoldAction) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var movedTooFar = false
+                    if (hasHoldAction) {
+                        holdState.startPress()
+                    }
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val activeChanges = event.changes.filter { it.pressed }
+                        if (activeChanges.isEmpty()) {
+                            val completed = holdState.holdCompleted
+                            val engaged = holdState.isHoldEngaged
+                            holdState.cancelPress()
+                            if (!completed && !engaged && !movedTooFar &&
+                                event.changes.any { it.changedToUpIgnoreConsumed() }
+                            ) {
+                                currentOnTap()
+                            }
+                            break
+                        }
+                        val primaryChange = event.changes.firstOrNull { it.id == down.id } ?: activeChanges.first()
+                        val delta = primaryChange.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        if (abs(totalDx) > touchSlop * 2f || abs(totalDy) > touchSlop * 2f) {
+                            movedTooFar = true
+                            holdState.cancelPress()
+                        }
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = description
+                onClick { currentOnTap(); true }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (holdState.isHoldEngaged) {
+            CircularProgressIndicator(
+                progress = { holdState.progress.value },
+                modifier = Modifier.size(38.dp),
+                strokeWidth = 2.5.dp,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.White.copy(alpha = 0.2f),
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.SkipNext,
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
 private fun PlayerAction(
     description: String,
     onClick: () -> Unit,
@@ -306,6 +422,8 @@ internal fun playerControlActions(
     onEpisodesClick: (() -> Unit)?,
     onChaptersClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
+    onHoldNextEpisodeClick: (() -> Unit)? = null,
+    onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     onSpeedClick: () -> Unit,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
@@ -318,6 +436,7 @@ internal fun playerControlActions(
             PlayerControlAction(
                 stringResource(Res.string.player_next_episode), it,
                 icon = Icons.Rounded.SkipNext, iconSize = 40.dp,
+                isNextEpisode = true,
             )
         },
         PlayerControlAction(
@@ -384,4 +503,5 @@ internal data class PlayerControlAction(
     val icon: ImageVector? = null,
     val painter: Painter? = null,
     val iconSize: Dp = 24.dp,
+    val isNextEpisode: Boolean = false,
 )

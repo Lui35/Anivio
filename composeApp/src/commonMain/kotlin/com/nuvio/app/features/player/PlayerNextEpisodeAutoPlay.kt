@@ -42,6 +42,7 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
             thresholdMode = playerSettingsUiState.nextEpisodeThresholdMode,
             thresholdPercent = playerSettingsUiState.nextEpisodeThresholdPercent,
             thresholdMinutesBeforeEnd = playerSettingsUiState.nextEpisodeThresholdMinutesBeforeEnd,
+            showAtOutro = playerSettingsUiState.showNextEpisodeAtOutro,
         )
         val shouldPreloadByEnd = playbackSnapshot.durationMs > 0L &&
             (playbackSnapshot.durationMs - playbackSnapshot.positionMs) <= preloadLeadMs
@@ -56,6 +57,22 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         }
     }
     return playbackSnapshot.isEnded || PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+        positionMs = playbackSnapshot.positionMs,
+        durationMs = playbackSnapshot.durationMs,
+        skipIntervals = skipIntervals,
+        thresholdMode = playerSettingsUiState.nextEpisodeThresholdMode,
+        thresholdPercent = playerSettingsUiState.nextEpisodeThresholdPercent,
+        thresholdMinutesBeforeEnd = playerSettingsUiState.nextEpisodeThresholdMinutesBeforeEnd,
+        showAtOutro = playerSettingsUiState.showNextEpisodeAtOutro,
+    )
+}
+
+internal fun PlayerScreenRuntime.isAtNextEpisodeAutoPlayThreshold(): Boolean {
+    if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading ||
+        !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
+        isShortPlaceholderDuration(playbackSnapshot.durationMs)
+    ) return false
+    return playbackSnapshot.isEnded || PlayerNextEpisodeRules.shouldAutoPlayNextEpisode(
         positionMs = playbackSnapshot.positionMs,
         durationMs = playbackSnapshot.durationMs,
         skipIntervals = skipIntervals,

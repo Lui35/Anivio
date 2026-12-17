@@ -104,6 +104,8 @@ actual object PlayerSettingsStorage {
     private const val nextEpisodeThresholdModeKey = "next_episode_threshold_mode"
     private const val nextEpisodeThresholdPercentKey = "next_episode_threshold_percent_v2"
     private const val nextEpisodeThresholdMinutesBeforeEndKey = "next_episode_threshold_minutes_before_end_v2"
+    private const val showNextEpisodeAtOutroKey = "show_next_episode_at_outro"
+    private const val nextEpisodeFillerModeKey = "next_episode_filler_mode"
     private const val preloadNextEpisodeSourcesKey = "preload_next_episode_sources"
     private const val stillWatchingEnabledKey = "still_watching_enabled"
     private const val stillWatchingEpisodeThresholdKey = "still_watching_episode_threshold"
@@ -196,6 +198,8 @@ actual object PlayerSettingsStorage {
         nextEpisodeThresholdModeKey,
         nextEpisodeThresholdPercentKey,
         nextEpisodeThresholdMinutesBeforeEndKey,
+        showNextEpisodeAtOutroKey,
+        nextEpisodeFillerModeKey,
         preloadNextEpisodeSourcesKey,
         stillWatchingEnabledKey,
         stillWatchingEpisodeThresholdKey,
@@ -1183,6 +1187,19 @@ actual object PlayerSettingsStorage {
         NSUserDefaults.standardUserDefaults.setFloat(minutes, forKey = ProfileScopedKey.of(nextEpisodeThresholdMinutesBeforeEndKey))
     }
 
+    actual fun loadShowNextEpisodeAtOutro(): Boolean? = loadBoolean(showNextEpisodeAtOutroKey)
+
+    actual fun saveShowNextEpisodeAtOutro(enabled: Boolean) {
+        saveBoolean(showNextEpisodeAtOutroKey, enabled)
+    }
+
+    actual fun loadNextEpisodeFillerMode(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(nextEpisodeFillerModeKey))
+
+    actual fun saveNextEpisodeFillerMode(mode: String) {
+        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(nextEpisodeFillerModeKey))
+    }
+
     actual fun loadPreloadNextEpisodeSources(): Boolean? = loadBoolean(preloadNextEpisodeSourcesKey)
 
     actual fun savePreloadNextEpisodeSources(enabled: Boolean) {
@@ -1407,6 +1424,8 @@ actual object PlayerSettingsStorage {
         loadNextEpisodeThresholdMode()?.let { put(nextEpisodeThresholdModeKey, encodeSyncString(it)) }
         loadNextEpisodeThresholdPercent()?.let { put(nextEpisodeThresholdPercentKey, encodeSyncFloat(it)) }
         loadNextEpisodeThresholdMinutesBeforeEnd()?.let { put(nextEpisodeThresholdMinutesBeforeEndKey, encodeSyncFloat(it)) }
+        loadShowNextEpisodeAtOutro()?.let { put(showNextEpisodeAtOutroKey, encodeSyncBoolean(it)) }
+        loadNextEpisodeFillerMode()?.let { put(nextEpisodeFillerModeKey, encodeSyncString(it)) }
         loadPreloadNextEpisodeSources()?.let { put(preloadNextEpisodeSourcesKey, encodeSyncBoolean(it)) }
         loadStillWatchingEnabled()?.let { put(stillWatchingEnabledKey, encodeSyncBoolean(it)) }
         loadStillWatchingEpisodeThreshold()?.let { put(stillWatchingEpisodeThresholdKey, encodeSyncInt(it)) }
@@ -1507,6 +1526,8 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncString(nextEpisodeThresholdModeKey)?.let(::saveNextEpisodeThresholdMode)
         payload.decodeSyncFloat(nextEpisodeThresholdPercentKey)?.let(::saveNextEpisodeThresholdPercent)
         payload.decodeSyncFloat(nextEpisodeThresholdMinutesBeforeEndKey)?.let(::saveNextEpisodeThresholdMinutesBeforeEnd)
+        payload.decodeSyncBoolean(showNextEpisodeAtOutroKey)?.let(::saveShowNextEpisodeAtOutro)
+        payload.decodeSyncString(nextEpisodeFillerModeKey)?.let(::saveNextEpisodeFillerMode)
         payload.decodeSyncBoolean(preloadNextEpisodeSourcesKey)?.let(::savePreloadNextEpisodeSources)
         payload.decodeSyncBoolean(stillWatchingEnabledKey)?.let(::saveStillWatchingEnabled)
         payload.decodeSyncInt(stillWatchingEpisodeThresholdKey)?.let(::saveStillWatchingEpisodeThreshold)
