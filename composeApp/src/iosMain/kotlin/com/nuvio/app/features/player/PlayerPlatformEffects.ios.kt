@@ -101,10 +101,19 @@ actual fun rememberIsInPictureInPicture(): Boolean = false
 internal actual fun rememberAudioOutputKey(enabled: Boolean): String? = null
 
 @Composable
-internal actual fun rememberPlatformPlayerGestureController(): PlayerGestureController? {
-    val controller = remember { IOSPlayerGestureController() }
+internal actual fun rememberSystemBrightnessPermissionState(): SystemBrightnessPermissionState =
+    remember { SystemBrightnessPermissionState(hasPermission = true, requestPermission = {}) }
 
-    DisposableEffect(controller) {
+@Composable
+internal actual fun rememberPlatformPlayerGestureController(
+    useSystemBrightness: Boolean,
+): PlayerGestureController? {
+    val controller = remember(useSystemBrightness) { IOSPlayerGestureController(useSystemBrightness) }
+
+    DisposableEffect(controller, useSystemBrightness) {
+        if (useSystemBrightness) {
+            return@DisposableEffect onDispose {}
+        }
         // La luminosità è globale: va restituita appena l'app perde il foreground
         // (Apple QA1751), altrimenti resta alzata su Home e PiP, dove il player non
         // viene distrutto e nessuno la ripristinerebbe.
@@ -155,7 +164,9 @@ internal actual fun rememberPlatformPlayerGestureController(): PlayerGestureCont
     return controller
 }
 
-private class IOSPlayerGestureController : PlayerGestureController {
+private class IOSPlayerGestureController(
+    private val useSystemBrightness: Boolean,
+) : PlayerGestureController {
     private val volumeView = MPVolumeView().apply {
         hidden = true
         alpha = 0.01
@@ -168,10 +179,12 @@ private class IOSPlayerGestureController : PlayerGestureController {
 
     override fun setBrightness(level: Float): Float {
         val target = level.coerceIn(0f, 1f)
-        if (originalBrightness == null) {
-            originalBrightness = UIScreen.mainScreen.brightness
+        if (!useSystemBrightness) {
+            if (originalBrightness == null) {
+                originalBrightness = UIScreen.mainScreen.brightness
+            }
+            lastBrightness = target.toDouble()
         }
-        lastBrightness = target.toDouble()
         UIScreen.mainScreen.brightness = target.toDouble()
         return target
     }

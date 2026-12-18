@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.formatPlaybackSpeedLabel
+import com.nuvio.app.features.player.rememberSystemBrightnessPermissionState
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 import com.nuvio.app.features.player.PlayerSettingsUiState
@@ -27,6 +28,7 @@ internal fun PlaybackInterfaceSettings(
     settings: PlayerSettingsUiState,
 ) {
     var showHoldToSpeedValueDialog by remember { mutableStateOf(false) }
+    val systemBrightnessPermission = rememberSystemBrightnessPermissionState()
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
         SettingsSection(
             title = stringResource(Res.string.settings_playback_page_interface),
@@ -81,6 +83,34 @@ internal fun PlaybackInterfaceSettings(
                     isTablet = isTablet,
                     onCheckedChange = PlayerSettingsRepository::setTouchGesturesEnabled,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.settings_playback_system_brightness),
+                    description = stringResource(Res.string.settings_playback_system_brightness_description),
+                    checked = settings.useSystemBrightness,
+                    enabled = !settings.externalPlayerEnabled && settings.touchGesturesEnabled,
+                    isTablet = isTablet,
+                    onCheckedChange = { enabled ->
+                        PlayerSettingsRepository.setUseSystemBrightness(enabled)
+                        if (enabled && !systemBrightnessPermission.hasPermission) {
+                            systemBrightnessPermission.requestPermission()
+                        }
+                    },
+                )
+                if (
+                    !settings.externalPlayerEnabled &&
+                    settings.touchGesturesEnabled &&
+                    settings.useSystemBrightness &&
+                    !systemBrightnessPermission.hasPermission
+                ) {
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.settings_playback_system_brightness_grant_permission),
+                        description = stringResource(Res.string.settings_playback_system_brightness_permission_required),
+                        isTablet = isTablet,
+                        onClick = systemBrightnessPermission.requestPermission,
+                    )
+                }
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
                     title = stringResource(Res.string.settings_playback_hold_to_speed),

@@ -203,6 +203,7 @@ class SettingsPagesTest {
             }
         }
         compose.onNodeWithText("Touch Gestures").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("System Brightness").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Hold To Speed").performScrollTo().assertIsNotEnabled()
     }
 

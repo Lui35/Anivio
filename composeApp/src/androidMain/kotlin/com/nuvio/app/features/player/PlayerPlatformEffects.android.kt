@@ -3,8 +3,10 @@ package com.nuvio.app.features.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import android.os.Build
 import android.provider.Settings
@@ -135,15 +137,56 @@ actual fun rememberIsInPictureInPicture(): Boolean {
 }
 
 @Composable
-internal actual fun rememberPlatformPlayerGestureController(): PlayerGestureController? {
+internal actual fun rememberSystemBrightnessPermissionState(): SystemBrightnessPermissionState {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasPermission by remember(context) { mutableStateOf(canWriteSystemBrightness(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = canWriteSystemBrightness(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    return remember(context, hasPermission) {
+        SystemBrightnessPermissionState(
+            hasPermission = hasPermission,
+            requestPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(context)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.parse("package:${context.packageName}"),
+                    ).apply {
+                        if (context.findActivity() == null) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal actual fun rememberPlatformPlayerGestureController(
+    useSystemBrightness: Boolean,
+): PlayerGestureController? {
     val context = LocalContext.current
     val activity = context.findActivity() ?: return null
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
 
-    val controller = remember(activity, audioManager) {
+    val controller = remember(activity, audioManager, useSystemBrightness) {
         AndroidPlayerGestureController(
             activity = activity,
             audioManager = audioManager,
+            useSystemBrightness = useSystemBrightness,
         )
     }
 
@@ -168,14 +211,22 @@ private fun Activity.shouldForceLandscapePlayer(): Boolean {
     return true
 }
 
+private fun canWriteSystemBrightness(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(context)
+
 private class AndroidPlayerGestureController(
     private val activity: Activity,
     private val audioManager: AudioManager,
+    private val useSystemBrightness: Boolean,
 ) : PlayerGestureController {
     private val originalBrightness = activity.window.attributes.screenBrightness
+    private var didOverrideWindowBrightness = false
     private var brightnessRestored = false
 
     override fun currentBrightness(): Float {
+        if (useSystemBrightness && canWriteSystemBrightness(activity)) {
+            return readSystemBrightness()
+        }
         val windowValue = activity.window.attributes.screenBrightness
         return if (windowValue in 0f..1f) {
             windowValue.coerceIn(0f, 1f)
@@ -186,6 +237,24 @@ private class AndroidPlayerGestureController(
 
     override fun setBrightness(level: Float): Float {
         val target = level.coerceIn(0f, 1f)
+        if (useSystemBrightness && canWriteSystemBrightness(activity)) {
+            val wroteSystem = runCatching {
+                Settings.System.putInt(
+                    activity.contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    (target * 255f).roundToInt().coerceIn(0, 255),
+                )
+            }.getOrDefault(false)
+            if (wroteSystem) {
+                val attributes = activity.window.attributes
+                if (attributes.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    attributes.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    activity.window.attributes = attributes
+                }
+                return target
+            }
+        }
+        didOverrideWindowBrightness = true
         val attributes = activity.window.attributes
         attributes.screenBrightness = target
         activity.window.attributes = attributes
@@ -216,7 +285,7 @@ private class AndroidPlayerGestureController(
     }
 
     fun restoreBrightness() {
-        if (brightnessRestored) return
+        if (brightnessRestored || !didOverrideWindowBrightness) return
         brightnessRestored = true
 
         val attributes = activity.window.attributes

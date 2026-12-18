@@ -7,17 +7,18 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSettings
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -33,6 +34,7 @@ class PlayerBrightnessTest {
         val context = compose.activity
         context.getSharedPreferences("nuvio_player_settings", Context.MODE_PRIVATE).edit().clear().commit()
         PlayerSettingsStorage.initialize(context)
+        ShadowSettings.setCanWrite(true)
         compose.runOnUiThread {
             context.window.attributes = context.window.attributes.apply { screenBrightness = -1f }
             Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 77)
@@ -40,95 +42,91 @@ class PlayerBrightnessTest {
     }
 
     @Test
-    fun brightnessChoiceSurvivesPlayerRecreationAndPreservesSystemBrightness() {
-        showPlayer()
+    fun systemBrightnessUpdatesSystemSettingAndDoesNotRememberOldLevel() {
+        showPlayer(useSystemBrightness = true)
         compose.runOnIdle {
             assertEquals(77f / 255f, assertNotNull(controller).currentBrightness())
-            assertNull(PlayerSettingsStorage.loadPlaybackBrightness())
+            assertEquals(0.6f, assertNotNull(controller).setBrightness(0.6f))
+            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
+            assertEquals(
+                (0.6f * 255f).roundToInt(),
+                Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS),
+            )
+            playerVisible.value = false
+        }
+        compose.runOnIdle {
+            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
+            assertEquals(
+                153,
+                Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS),
+            )
+            Settings.System.putInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 26)
+            playerVisible.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(26f / 255f, assertNotNull(controller).currentBrightness())
+            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
+        }
+    }
+
+    @Test
+    fun windowBrightnessModeRevertsOnExitAndDoesNotRememberAcrossSessions() {
+        showPlayer(useSystemBrightness = false)
+        compose.runOnIdle {
+            assertEquals(77f / 255f, assertNotNull(controller).currentBrightness())
             assertEquals(0.6f, assertNotNull(controller).setBrightness(0.6f))
             assertEquals(0.6f, compose.activity.window.attributes.screenBrightness)
-            assertEquals(0.6f, PlayerSettingsStorage.loadPlaybackBrightness())
+            assertEquals(77, Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS))
             playerVisible.value = false
         }
         compose.runOnIdle {
             assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
             assertEquals(77, Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS))
-            Settings.System.putInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 26)
-            PlayerSettingsStorage.initialize(compose.activity)
-            playerVisible.value = true
-        }
-        compose.runOnIdle {
-            assertEquals(0.6f, assertNotNull(controller).currentBrightness())
-            assertEquals(0.6f, compose.activity.window.attributes.screenBrightness)
-            playerVisible.value = false
-        }
-        compose.runOnIdle {
-            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
-            assertEquals(26, Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS))
-            assertEquals(0.6f, PlayerSettingsStorage.loadPlaybackBrightness())
-        }
-    }
-
-    @Test
-    fun unadjustedPlaybackContinuesFollowingSystemBrightness() {
-        showPlayer()
-        compose.runOnIdle {
-            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
-            assertEquals(77f / 255f, assertNotNull(controller).currentBrightness())
-            playerVisible.value = false
-        }
-        compose.runOnIdle {
             Settings.System.putInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 102)
             playerVisible.value = true
         }
         compose.runOnIdle {
             assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
             assertEquals(102f / 255f, assertNotNull(controller).currentBrightness())
-            assertNull(PlayerSettingsStorage.loadPlaybackBrightness())
         }
     }
 
     @Test
-    fun savedZeroBrightnessIsAppliedAndPreviousWindowOverrideIsRestored() {
-        compose.runOnUiThread {
-            compose.activity.window.attributes = compose.activity.window.attributes.apply { screenBrightness = 0.25f }
-            PlayerSettingsStorage.savePlaybackBrightness(0f)
-        }
-        showPlayer()
+    fun systemBrightnessFallsBackToWindowWhenWritePermissionMissing() {
+        ShadowSettings.setCanWrite(false)
+        showPlayer(useSystemBrightness = true)
         compose.runOnIdle {
-            assertEquals(0f, assertNotNull(controller).currentBrightness())
-            assertEquals(0f, compose.activity.window.attributes.screenBrightness)
+            assertEquals(0.4f, assertNotNull(controller).setBrightness(0.4f))
+            assertEquals(0.4f, compose.activity.window.attributes.screenBrightness)
+            assertEquals(77, Settings.System.getInt(compose.activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS))
             playerVisible.value = false
         }
         compose.runOnIdle {
-            assertEquals(0.25f, compose.activity.window.attributes.screenBrightness)
-            assertEquals(0f, PlayerSettingsStorage.loadPlaybackBrightness())
+            assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
+            playerVisible.value = true
         }
-    }
-
-    @Test
-    fun savedBrightnessIsIgnoredWhenTouchGesturesAreDisabled() {
-        compose.runOnUiThread { PlayerSettingsStorage.savePlaybackBrightness(0f) }
-        showPlayer(restoreBrightness = false)
         compose.runOnIdle {
             assertEquals(-1f, compose.activity.window.attributes.screenBrightness)
             assertEquals(77f / 255f, assertNotNull(controller).currentBrightness())
-            assertEquals(0f, PlayerSettingsStorage.loadPlaybackBrightness())
         }
     }
 
     @Test
-    fun settingsSyncPreservesDeviceBrightnessWithoutExportingIt() {
-        PlayerSettingsStorage.savePlaybackBrightness(0.6f)
-        assertFalse(PlayerSettingsStorage.exportToSyncPayload().containsKey("playback_brightness"))
-        PlayerSettingsStorage.replaceFromSyncPayload(buildJsonObject {})
-        assertEquals(0.6f, PlayerSettingsStorage.loadPlaybackBrightness())
+    fun useSystemBrightnessSettingRoundTripsThroughStorageAndSync() {
+        PlayerSettingsStorage.saveUseSystemBrightness(false)
+        assertEquals(false, PlayerSettingsStorage.loadUseSystemBrightness())
+        val payload = PlayerSettingsStorage.exportToSyncPayload()
+        assertTrue(payload.containsKey("use_system_brightness"))
+        PlayerSettingsStorage.saveUseSystemBrightness(true)
+        PlayerSettingsStorage.replaceFromSyncPayload(payload)
+        assertEquals(false, PlayerSettingsStorage.loadUseSystemBrightness())
+        assertFalse(PlayerSettingsStorage.loadUseSystemBrightness()!!)
     }
 
-    private fun showPlayer(restoreBrightness: Boolean = true) {
+    private fun showPlayer(useSystemBrightness: Boolean) {
         compose.setContent {
             if (playerVisible.value) {
-                val activeController = rememberPlayerGestureController(restoreBrightness)
+                val activeController = rememberPlayerGestureController(useSystemBrightness)
                 SideEffect { controller = activeController }
             }
         }

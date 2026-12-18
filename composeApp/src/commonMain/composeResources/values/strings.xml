@@ -1138,6 +1138,10 @@
     <string name="settings_playback_hold_to_speed_description">Long-press anywhere on the player surface to temporarily boost playback speed.</string>
     <string name="settings_playback_touch_gestures">Touch Gestures</string>
     <string name="settings_playback_touch_gestures_description">Allow swipes and double-taps on the player surface to seek, adjust brightness, or adjust volume.</string>
+    <string name="settings_playback_system_brightness">System Brightness</string>
+    <string name="settings_playback_system_brightness_description">Adjust device system brightness directly during playback instead of only the player window.</string>
+    <string name="settings_playback_system_brightness_permission_required">Allow modifying system settings to control device brightness from the player.</string>
+    <string name="settings_playback_system_brightness_grant_permission">Allow System Brightness Control</string>
     <string name="settings_playback_invalid_regex_pattern">Invalid regex pattern</string>
     <string name="settings_playback_last_link_cache_duration">Last Link Cache Duration</string>
     <string name="settings_playback_map_dv7_to_hevc">DV7 - HEVC Fallback</string>

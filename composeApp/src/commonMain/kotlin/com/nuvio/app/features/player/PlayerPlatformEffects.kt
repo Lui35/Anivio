@@ -1,9 +1,16 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.IntSize
+
+internal data class SystemBrightnessPermissionState(
+    val hasPermission: Boolean,
+    val requestPermission: () -> Unit,
+)
+
+@Composable
+internal expect fun rememberSystemBrightnessPermissionState(): SystemBrightnessPermissionState
 
 interface PlayerGestureController {
     fun currentBrightness(): Float?
@@ -49,29 +56,22 @@ expect fun rememberIsInPictureInPicture(): Boolean
 internal expect fun rememberAudioOutputKey(enabled: Boolean): String?
 
 @Composable
-fun rememberPlayerGestureController(restoreBrightness: Boolean): PlayerGestureController? {
-    val controller = rememberPlatformPlayerGestureController() ?: return null
-    DisposableEffect(controller, restoreBrightness) {
-        if (restoreBrightness) {
-            PlayerSettingsStorage.loadPlaybackBrightness()
-                ?.takeIf { it in 0f..1f }
-                ?.let(controller::setBrightness)
-        }
-        onDispose {}
-    }
+fun rememberPlayerGestureController(useSystemBrightness: Boolean): PlayerGestureController? {
+    val controller = rememberPlatformPlayerGestureController(useSystemBrightness) ?: return null
     return remember(controller) {
         object : PlayerGestureController by controller {
             override fun setBrightness(level: Float): Float? {
                 if (!level.isFinite()) return null
                 return controller.setBrightness(level.coerceIn(0f, 1f))
-                    ?.also(PlayerSettingsStorage::savePlaybackBrightness)
             }
         }
     }
 }
 
 @Composable
-internal expect fun rememberPlatformPlayerGestureController(): PlayerGestureController?
+internal expect fun rememberPlatformPlayerGestureController(
+    useSystemBrightness: Boolean,
+): PlayerGestureController?
 
 @Composable
 internal expect fun ObservePlayerAppBackground(onBackground: () -> Unit)
