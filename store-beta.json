@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.14",
+          "buildVersion": "178",
+          "date": "2026-12-18T09:30:09Z",
+          "localizedDescription": "- 708c7a03 feat(player): use system brightness and add setting toggle (v1.0.14) @Lui35  \n- [fix(player): parse Simkl MAL id as Int for anime filler lookup (#2)](https://github.com/Lui35/Anivio/pull/2) @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.14/Anivio-1.0.14.ipa",
+          "size": 86021484,
+          "sha256": "ea1c04e645430d7eb246b5b43b56a9adb8d454402841c5a419abf0a6cbdc2d40",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.13",
           "buildVersion": "177",
           "date": "2026-12-17T07:52:52Z",
