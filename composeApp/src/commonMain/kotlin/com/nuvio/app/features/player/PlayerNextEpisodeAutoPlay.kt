@@ -21,7 +21,6 @@ import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,7 +31,7 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
     // Preload: trigger source fetch before the button appears
-    if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()) {
+    if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodeAutoPlaySearching && !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()) {
         val preloadLeadMs = maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
@@ -85,6 +84,7 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeAutoPlayThreshold(): Boolean {
 internal fun PlayerScreenRuntime.cancelNextEpisodeAutoPlay() {
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
+    nextEpisodePlayNow = null
     nextEpisodeAutoPlayAutomatic = false
     nextEpisodeAutoPlaySearching = false
     nextEpisodeAutoPlaySourceName = null
@@ -93,6 +93,7 @@ internal fun PlayerScreenRuntime.cancelNextEpisodeAutoPlay() {
 
 internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     previousJob: Job?,
+    playNow: CompletableDeferred<Unit>,
     nextEpisodeInfo: NextEpisodeInfo?,
     allEpisodes: List<MetaVideo>,
     parentMetaId: String,
@@ -102,7 +103,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     currentStreamBingeGroup: String?,
     onDownloadedEpisodeSelected: (DownloadItem, MetaVideo) -> Unit,
     /** The source auto-play picked, the episode, and the sources tried before the source. */
-    onEpisodeStreamSelected: (StreamItem, MetaVideo, PlayerSourceFallbackTried) -> Unit,
+    onEpisodeStreamSelected: CoroutineScope.(StreamItem, MetaVideo, PlayerSourceFallbackTried) -> Unit,
     onManualSelectionRequired: (MetaVideo) -> Unit,
     onSearchingChanged: (Boolean) -> Unit,
     onSourceNameChanged: (String?) -> Unit,
@@ -388,13 +389,15 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         onSearchingChanged(false)
         if (selected != null) {
             onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
-            for (i in 3 downTo 1) {
-                onCountdownChanged(i)
-                delay(1000)
-            }
-            onEpisodeStreamSelected(selected, nextVideo, resolveRun.tried)
-            onNextEpisodeCardVisibleChanged(false)
+            awaitNextEpisodeCountdown(playNow, onCountdownChanged)
             onCountdownChanged(null)
+            onSearchingChanged(true)
+            // Keep preparation cancellable and the card busy until the source actually switches.
+            kotlinx.coroutines.coroutineScope {
+                onEpisodeStreamSelected(selected, nextVideo, resolveRun.tried)
+            }
+            onSearchingChanged(false)
+            onNextEpisodeCardVisibleChanged(false)
             onSourceNameChanged(null)
         } else {
             onManualSelectionRequired(nextVideo)
@@ -428,4 +431,15 @@ internal fun PlayerScreenRuntime.cancelNextEpisodePreload() {
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = null
     nextEpisodePreloadTriggered = false
+}
+
+internal suspend fun awaitNextEpisodeCountdown(
+    playNow: CompletableDeferred<Unit>,
+    onCountdownChanged: (Int) -> Unit,
+) {
+    for (seconds in 3 downTo 1) {
+        if (playNow.isCompleted) break
+        onCountdownChanged(seconds)
+        if (withTimeoutOrNull(1_000L) { playNow.await() } != null) break
+    }
 }

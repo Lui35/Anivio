@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,6 +77,7 @@ import nuvio.composeapp.generated.resources.detail_btn_play
 import nuvio.composeapp.generated.resources.player_next_episode
 import nuvio.composeapp.generated.resources.player_next_episode_filler_tag
 import nuvio.composeapp.generated.resources.player_next_episode_finding_source
+import nuvio.composeapp.generated.resources.player_loading_preparing
 import nuvio.composeapp.generated.resources.player_next_episode_hold_for_filler
 import nuvio.composeapp.generated.resources.player_next_episode_hold_to_skip_filler
 import nuvio.composeapp.generated.resources.player_next_episode_holding_play_filler
@@ -93,7 +95,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 
 internal const val NEXT_EPISODE_HOLD_DURATION_MS = 3_000
-private const val NEXT_EPISODE_HOLD_GRACE_MS = 220L
+private const val NEXT_EPISODE_HOLD_GRACE_MS = 450L
 private const val NEXT_EPISODE_HOLD_ACTIVE_MS = NEXT_EPISODE_HOLD_DURATION_MS - NEXT_EPISODE_HOLD_GRACE_MS.toInt()
 private val FILLER_ACCENT_COLOR = Color(0xFFF5C518)
 
@@ -187,6 +189,12 @@ fun NextEpisodeCard(
 
     PlatformBackHandler(enabled = visible, onBack = onDismiss)
     val isPlayable = nextEpisode.hasAired
+    var pressed by remember(nextEpisode.videoId, visible) { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.96f else 1f,
+        animationSpec = tween(if (pressed) 70 else 160),
+        label = "nextEpisodePress",
+    )
     val isAlternatePlayable = alternateEpisode != null &&
         alternateEpisode.hasAired &&
         stillWatchingCountdownSec == null &&
@@ -236,7 +244,11 @@ fun NextEpisodeCard(
         Column(
             modifier = Modifier
                 .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else 304.dp)
-                .graphicsLayer { translationX = animatedOffsetX }
+                .graphicsLayer {
+                    translationX = animatedOffsetX
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .clip(shape)
                 .background(Color(0xFF191919).copy(alpha = 0.89f))
                 .border(1.dp, borderColor, shape)
@@ -246,6 +258,8 @@ fun NextEpisodeCard(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (down.isConsumed) return@awaitEachGesture
+                        down.consume()
+                        pressed = currentIsPlayable
                         var totalDx = 0f
                         var totalDy = 0f
                         var horizontalDragging = false
@@ -257,6 +271,7 @@ fun NextEpisodeCard(
                             val event = awaitPointerEvent()
                             val activeChanges = event.changes.filter { it.pressed }
                             if (activeChanges.isEmpty()) {
+                                pressed = false
                                 val allConsumed = event.changes.all { it.isConsumed }
                                 if (horizontalDragging) {
                                     dragging = false
@@ -272,6 +287,7 @@ fun NextEpisodeCard(
                                     holdState.cancelPress()
                                     if (!completed && !engaged && !movedTooFar && !allConsumed) {
                                         if (event.changes.any { it.changedToUpIgnoreConsumed() } && currentIsPlayable) {
+                                            event.changes.forEach { it.consume() }
                                             currentOnPlayNext()
                                         }
                                     }
@@ -404,7 +420,7 @@ fun NextEpisodeCard(
                             )
                         }
                     } else null
-                    val holdHint = if (isAlternatePlayable && alternateEpisode != null && stillWatchingCountdownSec == null) {
+                    val holdHint = if (isAlternatePlayable) {
                         if (alternateEpisode.isFiller) {
                             stringResource(Res.string.player_next_episode_hold_for_filler, alternateEpisode.episode)
                         } else {
@@ -416,6 +432,7 @@ fun NextEpisodeCard(
                         stillWatchingCountdownSec != null ->
                             stringResource(Res.string.player_still_watching_countdown, stillWatchingCountdownSec)
                         !isPlayable && !nextEpisode.unairedMessage.isNullOrBlank() -> nextEpisode.unairedMessage
+                        isAutoPlaySearching && autoPlaySourceName != null -> stringResource(Res.string.player_loading_preparing)
                         isAutoPlaySearching -> stringResource(Res.string.player_next_episode_finding_source)
                         !autoPlaySourceName.isNullOrBlank() && autoPlayCountdownSec != null ->
                             stringResource(
@@ -425,17 +442,16 @@ fun NextEpisodeCard(
                             )
                         else -> holdHint
                     }
-                    if (autoPlayStatus != null) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = autoPlayStatus,
-                            color = if (holdStatus != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f),
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (holdStatus != null) FontWeight.Medium else FontWeight.Normal,
-                        )
-                    }
+                    // Reserve the status line so the tap target stays still during lookup.
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = autoPlayStatus.orEmpty(),
+                        color = if (holdStatus != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (holdStatus != null) FontWeight.Medium else FontWeight.Normal,
+                    )
                 }
 
                 // Play badge
@@ -447,7 +463,9 @@ fun NextEpisodeCard(
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
+                    if (isAutoPlaySearching) {
+                        CircularProgressIndicator(Modifier.size(13.dp), color = Color.White, strokeWidth = 1.5.dp)
+                    } else Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = null,
                         tint = if (isPlayable) Color.White else Color.White.copy(alpha = 0.65f),
