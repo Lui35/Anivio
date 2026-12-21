@@ -12,11 +12,33 @@ internal object SkipIntroApi {
     private const val ANISKIP_BASE = "https://api.aniskip.com/v2/"
     private const val ANIMESKIP_BASE = "https://api.anime-skip.com/"
 
-    // --- IntroDb ---
+    suspend fun getSkipDbSegments(
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        durationSeconds: Int,
+    ): List<SkipInterval> {
+        if (!Regex("tt[0-9]+").matches(imdbId)) return emptyList()
+        val url = buildString {
+            append("https://api.skipdb.tv/api/segments?imdb_id=$imdbId")
+            if (season != null && episode != null) append("&season=$season&episode=$episode")
+            if (durationSeconds > 0) append("&duration=$durationSeconds")
+        }
+        return try {
+            json.decodeFromString<SkipDbResponse>(httpGetText(url)).intervals(season == null)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // Public segment reads need no key. Submissions still use only the configured server.
+    private val introDbReadUrl: String
+        get() = IntroDbConfig.URL.trimEnd('/').ifBlank { "https://api.introdb.app" }
 
     suspend fun getIntroDbMovieSegments(imdbId: String): IntroDbSegmentsResponse? {
-        val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank()) return null
+        val baseUrl = introDbReadUrl
         return try {
             val text = httpGetText(introDbMovieSegmentsUrl(baseUrl, imdbId))
             json.decodeFromString<IntroDbSegmentsResponse>(text)
@@ -32,8 +54,7 @@ internal object SkipIntroApi {
         season: Int,
         episode: Int,
     ): IntroDbSegmentsResponse? {
-        val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank()) return null
+        val baseUrl = introDbReadUrl
         val url = "$baseUrl/segments?imdb_id=$imdbId&season=$season&episode=$episode"
         return try {
             val text = httpGetText(url)
@@ -104,9 +125,10 @@ internal object SkipIntroApi {
     suspend fun getAniSkipTimes(
         malId: String,
         episode: Int,
+        durationSeconds: Int,
     ): AniSkipResponse? {
         val types = "types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed"
-        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=0"
+        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=$durationSeconds"
         return try {
             val text = httpGetText(url)
             json.decodeFromString<AniSkipResponse>(text)

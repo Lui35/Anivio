@@ -6,6 +6,7 @@ import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -147,6 +148,37 @@ class PlayerScreenRuntimeStateTest {
 
         assertTrue(runtime.isScrubbingTimeline)
         assertEquals(100_000L, runtime.scrubbingPositionMs)
+    }
+
+    @Test
+    fun tapTakesOverAnAutomaticRequestAndRepeatTapDoesNotRestartIt() {
+        val runtime = PlayerScreenRuntime(testPlayerScreenArgs())
+        val job = Job()
+        val playNow = CompletableDeferred<Unit>()
+        runtime.nextEpisodeAutoPlayJob = job
+        runtime.nextEpisodePlayNow = playNow
+        runtime.nextEpisodeAutoPlaySearching = true
+        runtime.nextEpisodeAutoPlayAutomatic = true
+
+        runtime.playNextEpisode()
+        runtime.playNextEpisode()
+
+        assertTrue(playNow.isCompleted)
+        assertFalse(runtime.nextEpisodeAutoPlayAutomatic)
+        assertSame(job, runtime.nextEpisodeAutoPlayJob)
+        assertTrue(job.isActive)
+        runtime.cancelNextEpisodeAutoPlay()
+        assertTrue(job.isCancelled)
+        assertNull(runtime.nextEpisodePlayNow)
+    }
+
+    @Test
+    fun seekingBackInsideASkippedSegmentRestoresTheButton() {
+        val runtime = PlayerScreenRuntime(testPlayerScreenArgs())
+        runtime.skipIntervalDismissed = true
+        runtime.finishTimelineScrub(30_000L)
+        assertFalse(runtime.skipIntervalDismissed)
+        assertEquals(30_000L, runtime.lastManualSkipSeekPositions?.second)
     }
 
     @Test

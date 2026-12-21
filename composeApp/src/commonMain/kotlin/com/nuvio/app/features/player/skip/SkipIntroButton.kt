@@ -1,8 +1,6 @@
 package com.nuvio.app.features.player.skip
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,10 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +36,9 @@ import androidx.compose.ui.unit.sp
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.player_skip
 import nuvio.composeapp.generated.resources.player_skip_intro
+import nuvio.composeapp.generated.resources.player_skip_preview
+import nuvio.composeapp.generated.resources.player_skip_mixed_intro
+import nuvio.composeapp.generated.resources.player_skip_mixed_outro
 import nuvio.composeapp.generated.resources.player_skip_outro
 import nuvio.composeapp.generated.resources.player_skip_recap
 import nuvio.composeapp.generated.resources.player_skip_movie_credits
@@ -52,7 +51,6 @@ fun SkipIntroButton(
     dismissed: Boolean,
     controlsVisible: Boolean,
     onSkip: () -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     skipsToPostCredits: Boolean = false,
 ) {
@@ -65,47 +63,8 @@ fun SkipIntroButton(
     }
     val shouldShow = canSkip && (!dismissed || controlsVisible)
 
-    var autoHidden by remember { mutableStateOf(false) }
-    var manuallyDismissed by remember { mutableStateOf(false) }
-    val progress = remember { Animatable(0f) }
-
-    // Reset auto-hide and progress when interval category changes (opening/ending/recap),
-    // but not when the same category switches provider (e.g. op[aniskip] -> intro[chapters]).
-    val intervalCategory = interval?.type?.let { segmentCategory(it) }
-    LaunchedEffect(intervalCategory) {
-        autoHidden = false
-        manuallyDismissed = false
-        progress.snapTo(0f)
-    }
-
-    LaunchedEffect(dismissed) {
-        if (!dismissed) {
-            if (!manuallyDismissed) {
-                autoHidden = false
-                progress.snapTo(0f)
-            }
-        } else {
-            manuallyDismissed = true
-        }
-    }
-
-    LaunchedEffect(shouldShow, autoHidden, controlsVisible) {
-        if (shouldShow && !autoHidden && !controlsVisible) {
-            progress.animateTo(
-                1f,
-                animationSpec = tween(
-                    durationMillis = ((1f - progress.value) * 10000).toInt().coerceAtLeast(1),
-                    easing = LinearEasing,
-                ),
-            )
-            autoHidden = true
-        }
-    }
-
-    val isVisible = shouldShow && (!autoHidden || controlsVisible)
-
     AnimatedVisibility(
-        visible = isVisible,
+        visible = shouldShow,
         enter = fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.8f),
         exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.8f),
         modifier = modifier,
@@ -136,23 +95,8 @@ fun SkipIntroButton(
                 )
             }
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
-                    .background(Color.White.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.15f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.value)
-                        .height(3.dp)
-                        .background(
-                            Color(0xFF1E1E1E).copy(
-                                alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.85f,
-                            ),
-                        ),
-                )
-            }
+                Modifier.fillMaxWidth().height(3.dp).background(segmentColor(lastType.orEmpty())),
+            )
         }
     }
 }
@@ -160,8 +104,11 @@ fun SkipIntroButton(
 @Composable
 private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
     when (type?.lowercase()) {
-        "intro", "op", "mixed-op" -> stringResource(Res.string.player_skip_intro)
-        "outro", "ed", "mixed-ed", "credits" -> stringResource(
+        "intro", "op" -> stringResource(Res.string.player_skip_intro)
+        "mixed-op" -> stringResource(Res.string.player_skip_mixed_intro)
+        "mixed-ed" -> stringResource(Res.string.player_skip_mixed_outro)
+        "preview" -> stringResource(Res.string.player_skip_preview)
+        "outro", "ed", "credits" -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_outro,
         )
         "recap" -> stringResource(Res.string.player_skip_recap)
@@ -170,3 +117,12 @@ private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
         )
         else -> stringResource(Res.string.player_skip)
     }
+
+internal fun segmentColor(type: String): Color = when (segmentCategory(type)) {
+    "opening" -> Color(0xFF53D8FF)
+    "recap" -> Color(0xFFFFC65C)
+    "ending", "movie-credits" -> Color(0xFFBA98FF)
+    "preview" -> Color(0xFFFF8699)
+    "post-credits" -> Color(0xFF56E3AD)
+    else -> Color.Transparent
+}

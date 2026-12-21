@@ -395,6 +395,12 @@ private fun attributionItems(): List<AttributionItem> = listOf(
         link = MdbListUrl,
     ),
     AttributionItem(
+        titleRes = Res.string.settings_licenses_attributions_skipdb_title,
+        bodyRes = Res.string.settings_licenses_attributions_skipdb_body,
+        logo = null,
+        link = "https://skipdb.tv/license",
+    ),
+    AttributionItem(
         titleRes = Res.string.settings_licenses_attributions_introdb_title,
         bodyRes = Res.string.settings_licenses_attributions_introdb_body,
         logo = IntegrationLogo.IntroDb,

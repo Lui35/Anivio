@@ -864,6 +864,7 @@ private fun PlayerProgressTrack(
     durationMs: Long = 0L,
 ) {
     val palette = MaterialTheme.themePalette
+    val segments = LocalTimelineSegments.current
     val inactiveTrackColors = SliderDefaults.colors(
         activeTrackColor = Color.Transparent,
         disabledActiveTrackColor = Color.Transparent,
@@ -879,6 +880,7 @@ private fun PlayerProgressTrack(
         modifier = Modifier.drawWithContent {
             drawContent()
             if (durationMs <= 0L) return@drawWithContent
+            drawTimelineSegments(segments, durationMs, 0f, size.height)
             val markWidth = 2.dp.toPx()
             chapters.forEach { chapter ->
                 val fraction = chapter.startMs.toFloat() / durationMs

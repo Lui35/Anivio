@@ -89,7 +89,7 @@ internal fun PlayerToolbar(
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (showDeviceStatus) {
-            PlayerDeviceStatus(Modifier.weight(1f))
+            Box(Modifier.weight(1f)) { PlayerDeviceStatus() }
         } else {
             Spacer(Modifier.weight(1f))
         }

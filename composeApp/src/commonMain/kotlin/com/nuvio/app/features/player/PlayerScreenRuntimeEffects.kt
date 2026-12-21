@@ -14,6 +14,9 @@ import com.nuvio.app.features.shuffle.shuffleEpisodeProgress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +62,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
-private const val SKIP_INTERVAL_RESOLVE_TIMEOUT_MS = 8_000L
+private const val SKIP_INTERVAL_RESOLVE_TIMEOUT_MS = 11_000L
 
 /**
  * Coarse view of the playback snapshot. The engine publishes a snapshot every 250ms, while the
@@ -703,7 +706,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
     }
 
     LaunchedEffect(
-        activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
+        activePlaybackKey, activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
         playerSettingsUiState.skipIntroEnabled,
         playerSettingsUiState.showNextEpisodeAtOutro,
         playerSettingsUiState.animeSkipEnabled,
@@ -719,6 +722,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         skipIntervalDismissed = false
         showNextEpisodeCard = false
         nextEpisodeCardDismissed = false
+        cancelNextEpisodePreload()
         cancelNextEpisodeAutoPlay()
 
         val season = activeSeasonNumber
@@ -728,15 +732,19 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled && (isMovie || !playerSettingsUiState.showNextEpisodeAtOutro)) {
             return@LaunchedEffect
         }
+        if (isNetworkOffline()) return@LaunchedEffect
+        val durationSeconds = withTimeoutOrNull(15_000L) {
+            snapshotFlow { if (playbackSnapshotKey == activePlaybackKey) playbackSnapshot.durationMs else 0L }
+                .first { it > 0 && !isShortPlaceholderDuration(it) }
+                .let { ((it + 500) / 1_000).toInt() }
+        } ?: 0
         if (isMovie) {
-            val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
+            val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid, durationSeconds = durationSeconds)
             apiSkipIntervals = api
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
         }
         if (vid == null && parentMetaId.isBlank()) return@LaunchedEffect
-        // Skip intervals come from remote providers: pointless to look them up without a network.
-        if (isNetworkOffline()) return@LaunchedEffect
 
         launch {
             // Bounded so a slow provider never stalls the player.
@@ -751,6 +759,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     season = season,
                     episode = episode,
                     imdbFromContent = imdbFromContent,
+                    durationSeconds = durationSeconds,
                     requireSkipIntroEnabled = false,
                 )
             }

@@ -18,6 +18,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import com.nuvio.app.features.player.skip.SkipInterval
+import com.nuvio.app.features.player.skip.segmentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -109,6 +113,7 @@ internal fun PlayerTimeline(
     /** Each chapter after the first gets a mark where it starts. */
     chapters: List<PlayerChapter> = emptyList(),
 ) {
+    val segments = LocalTimelineSegments.current
     val durationMs = snapshot.durationMs.coerceAtLeast(0L)
     val rangeEnd = durationMs.coerceAtLeast(1L).toFloat()
     val bufferedFraction = (snapshot.bufferedPositionMs.toFloat() / rangeEnd).coerceIn(0f, 1f)
@@ -172,6 +177,7 @@ internal fun PlayerTimeline(
                                 cornerRadius = radius,
                             )
                             if (durationMs > 0L) {
+                                drawTimelineSegments(segments, durationMs, trackOrigin.y, trackHeight)
                                 val markWidth = 2.dp.toPx()
                                 chapters.forEach { chapter ->
                                     val fraction = chapter.startMs / rangeEnd
@@ -218,4 +224,27 @@ internal fun PlayerChapterTitle(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(horizontal = PlayerTimelineContentInset),
     )
+}
+
+internal val LocalTimelineSegments = compositionLocalOf<List<SkipInterval>> { emptyList() }
+
+internal fun DrawScope.drawTimelineSegments(
+    segments: List<SkipInterval>,
+    durationMs: Long,
+    top: Float,
+    height: Float,
+) {
+    if (durationMs <= 0L) return
+    val duration = durationMs / 1000.0
+    for (segment in segments) {
+        val start = (segment.startTime / duration).coerceIn(0.0, 1.0).toFloat()
+        val end = (segment.endTime / duration).coerceIn(0.0, 1.0).toFloat()
+        if (!start.isFinite() || !end.isFinite() || end <= start) continue
+        // Leave the lower part of the track visible for played and buffered progress.
+        drawRect(
+            color = segmentColor(segment.type),
+            topLeft = Offset(size.width * start, top),
+            size = Size(size.width * (end - start), height * 0.6f),
+        )
+    }
 }

@@ -4,6 +4,9 @@ enum class AutoSkipSegmentType(val storedValue: String) {
     INTRO("intro"),
     RECAP("recap"),
     OUTRO("outro"),
+    MIXED_INTRO("mixed-op"),
+    MIXED_OUTRO("mixed-ed"),
+    PREVIEW("preview"),
     MOVIE_CREDITS("movie-credits");
 
     companion object {
@@ -11,9 +14,12 @@ enum class AutoSkipSegmentType(val storedValue: String) {
             entries.firstOrNull { it.storedValue == value }
 
         fun fromSkipIntervalType(type: String): AutoSkipSegmentType? = when (type.trim().lowercase()) {
-            "op", "opening", "mixed-op", "intro" -> INTRO
+            "op", "opening", "intro" -> INTRO
             "recap" -> RECAP
-            "ed", "ending", "mixed-ed", "outro", "credits" -> OUTRO
+            "mixed-op" -> MIXED_INTRO
+            "mixed-ed" -> MIXED_OUTRO
+            "preview" -> PREVIEW
+            "ed", "ending", "outro", "credits" -> OUTRO
             "movie-credits" -> MOVIE_CREDITS
             else -> null
         }

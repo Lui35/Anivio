@@ -33,7 +33,7 @@ import kotlin.math.abs
 import kotlin.time.TimeSource
 
 internal fun PlayerScreenRuntime.finishTimelineScrub(positionMs: Long) {
-    lastManualSkipSeekPositions = playbackSnapshot.positionMs to positionMs
+    recordManualSkipSeek(playbackSnapshot.positionMs, positionMs)
     isScrubbingTimeline = false
     scrubbingPositionMs = positionMs.takeIf { playbackSnapshot.isLoading }
 }
@@ -644,4 +644,9 @@ internal fun PlayerScreenRuntime.openStreamInfo() {
         streamMediaInfo = controller?.getMediaInfo() ?: PlayerMediaInfo()
         showStreamInfo = true
     }
+}
+
+internal fun PlayerScreenRuntime.recordManualSkipSeek(fromMs: Long, toMs: Long) {
+    lastManualSkipSeekPositions = fromMs to toMs
+    skipIntervalDismissed = false
 }

@@ -145,6 +145,12 @@ object PlayerNextEpisodeRules {
         thresholdMinutesBeforeEnd: Float,
     ): Boolean {
         if (isShortPlaceholderDuration(durationMs)) return false
+        // A mixed ending or a marked scene can contain dialogue even at the autoplay threshold.
+        if (skipIntervals.any {
+                (it.type == "mixed-ed" || it.type == "post-credits") &&
+                    it.endTime > it.startTime && positionMs < it.endTime * 1000.0
+            }
+        ) return false
         val outroSegments = skipIntervals.filter { it.type.trim().lowercase() in OUTRO_SEGMENT_TYPES }
 
         if (outroSegments.isNotEmpty()) {

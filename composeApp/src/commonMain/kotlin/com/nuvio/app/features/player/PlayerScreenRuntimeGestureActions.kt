@@ -210,7 +210,7 @@ internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {
     val requestedMs = (fromMs + offsetMs).coerceAtLeast(0L)
         .let { if (playbackSnapshot.durationMs > 0L) it.coerceAtMost(playbackSnapshot.durationMs) else it }
     val targetMs = if (isPartyControlLocked) ownSeekTarget(requestedMs) ?: return else requestedMs
-    lastManualSkipSeekPositions = fromMs to targetMs
+    recordManualSkipSeek(fromMs, targetMs)
     pendingSeekTarget = targetMs to TimeSource.Monotonic.markNow()
     if (isPartySynced) playerController?.seekTo(targetMs) else playerController?.seekBy(offsetMs)
     scheduleProgressSyncAfterSeek()
@@ -246,7 +246,7 @@ internal fun PlayerScreenRuntime.handleDoubleTapSeek(direction: PlayerSeekDirect
     }
     val targetPositionMs = if (isPartyControlLocked) ownSeekTarget(requestedPositionMs) ?: return else requestedPositionMs
     accumulatedSeekState = nextState
-    lastManualSkipSeekPositions = currentPositionMs to targetPositionMs
+    recordManualSkipSeek(currentPositionMs, targetPositionMs)
     playerController?.seekTo(targetPositionMs)
     scheduleProgressSyncAfterSeek()
     publishPartyPlayback(positionMs = targetPositionMs)
@@ -369,7 +369,7 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
             } else {
                 requestedPositionMs
             }
-            lastManualSkipSeekPositions = playbackSnapshot.positionMs to targetPositionMs
+            recordManualSkipSeek(playbackSnapshot.positionMs, targetPositionMs)
             playerController?.seekTo(targetPositionMs)
             scheduleProgressSyncAfterSeek()
             publishPartyPlayback(positionMs = targetPositionMs)

@@ -1,6 +1,14 @@
 package com.nuvio.app.features.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import com.nuvio.app.features.player.skip.segmentColor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +59,30 @@ internal fun PlaybackSkipSettings(
                     isTablet = isTablet,
                     onCheckedChange = PlayerSettingsRepository::setSkipIntroEnabled,
                 )
+                if (settings.skipIntroEnabled && !settings.externalPlayerEnabled) {
+                    FlowRow(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for ((type, label) in listOf(
+                            "recap" to Res.string.settings_playback_auto_skip_recap,
+                            "intro" to Res.string.settings_playback_auto_skip_intro,
+                            "outro" to Res.string.settings_playback_auto_skip_outro,
+                            "preview" to Res.string.settings_playback_auto_skip_preview,
+                            "post-credits" to Res.string.player_post_credits_scene,
+                        )) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.size(8.dp).background(segmentColor(type), CircleShape))
+                                Text(
+                                    stringResource(label),
+                                    modifier = Modifier.padding(start = 5.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
+                }
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
                     title = stringResource(Res.string.settings_playback_auto_skip_segments),

@@ -27,7 +27,7 @@ internal fun PlayerScreenRuntime.openChaptersPanel() {
 internal fun PlayerScreenRuntime.selectChapter(index: Int) {
     val chapter = chapters.getOrNull(index) ?: return
     showChaptersPanel = false
-    lastManualSkipSeekPositions = playbackSnapshot.positionMs to chapter.startMs
+    recordManualSkipSeek(playbackSnapshot.positionMs, chapter.startMs)
     playerController?.seekTo(chapter.startMs)
     scheduleProgressSyncAfterSeek()
     controlsVisible = true

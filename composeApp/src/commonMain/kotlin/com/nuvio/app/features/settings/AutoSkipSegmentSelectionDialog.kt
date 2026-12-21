@@ -55,21 +55,19 @@ internal fun AutoSkipSegmentSelectionDialog(
 @Composable
 internal fun autoSkipSelectionSummary(selectedTypes: Set<AutoSkipSegmentType>): String {
     if (selectedTypes.isEmpty()) return stringResource(Res.string.settings_playback_auto_skip_none)
-    val introLabel = stringResource(Res.string.settings_playback_auto_skip_intro)
-    val recapLabel = stringResource(Res.string.settings_playback_auto_skip_recap)
-    val outroLabel = stringResource(Res.string.settings_playback_auto_skip_outro)
-    val movieCreditsLabel = stringResource(Res.string.settings_playback_auto_skip_movie_credits)
-    return buildList {
-        if (AutoSkipSegmentType.INTRO in selectedTypes) add(introLabel)
-        if (AutoSkipSegmentType.RECAP in selectedTypes) add(recapLabel)
-        if (AutoSkipSegmentType.OUTRO in selectedTypes) add(outroLabel)
-        if (AutoSkipSegmentType.MOVIE_CREDITS in selectedTypes) add(movieCreditsLabel)
-    }.joinToString(", ")
+    val labels = mutableListOf<String>()
+    for (type in AutoSkipSegmentType.entries) {
+        if (type in selectedTypes) labels += autoSkipTypeLabel(type)
+    }
+    return labels.joinToString(", ")
 }
 
 @Composable
 private fun autoSkipTypeLabel(segmentType: AutoSkipSegmentType): String = when (segmentType) {
     AutoSkipSegmentType.INTRO -> stringResource(Res.string.settings_playback_auto_skip_intro)
+    AutoSkipSegmentType.MIXED_INTRO -> stringResource(Res.string.settings_playback_auto_skip_mixed_intro)
+    AutoSkipSegmentType.MIXED_OUTRO -> stringResource(Res.string.settings_playback_auto_skip_mixed_outro)
+    AutoSkipSegmentType.PREVIEW -> stringResource(Res.string.settings_playback_auto_skip_preview)
     AutoSkipSegmentType.RECAP -> stringResource(Res.string.settings_playback_auto_skip_recap)
     AutoSkipSegmentType.OUTRO -> stringResource(Res.string.settings_playback_auto_skip_outro)
     AutoSkipSegmentType.MOVIE_CREDITS -> stringResource(Res.string.settings_playback_auto_skip_movie_credits)
@@ -78,6 +76,9 @@ private fun autoSkipTypeLabel(segmentType: AutoSkipSegmentType): String = when (
 @Composable
 private fun autoSkipTypeDescription(segmentType: AutoSkipSegmentType): String = when (segmentType) {
     AutoSkipSegmentType.INTRO -> stringResource(Res.string.settings_playback_auto_skip_intro_description)
+    AutoSkipSegmentType.MIXED_INTRO -> stringResource(Res.string.settings_playback_auto_skip_mixed_intro_description)
+    AutoSkipSegmentType.MIXED_OUTRO -> stringResource(Res.string.settings_playback_auto_skip_mixed_outro_description)
+    AutoSkipSegmentType.PREVIEW -> stringResource(Res.string.settings_playback_auto_skip_preview_description)
     AutoSkipSegmentType.RECAP -> stringResource(Res.string.settings_playback_auto_skip_recap_description)
     AutoSkipSegmentType.OUTRO -> stringResource(Res.string.settings_playback_auto_skip_outro_description)
     AutoSkipSegmentType.MOVIE_CREDITS -> stringResource(Res.string.settings_playback_auto_skip_movie_credits_description)

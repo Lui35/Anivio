@@ -22,7 +22,11 @@ internal expect object PlayerSettingsStorage {
     fun loadShowPlayerLoadingStatus(): Boolean?
     fun saveShowPlayerLoadingStatus(enabled: Boolean)
     fun loadPauseOverlayEnabled(): Boolean?
+    fun loadShowPlayerClock(): Boolean?
+    fun loadShowPlayerBattery(): Boolean?
     fun savePauseOverlayEnabled(enabled: Boolean)
+    fun saveShowPlayerClock(enabled: Boolean)
+    fun saveShowPlayerBattery(enabled: Boolean)
     fun loadShowParentalGuide(): Boolean?
     fun saveShowParentalGuide(enabled: Boolean)
     fun loadResizeMode(): String?

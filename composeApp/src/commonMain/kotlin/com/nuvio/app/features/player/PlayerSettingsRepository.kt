@@ -39,6 +39,8 @@ data class PlayerSettingsUiState(
     val showLoadingOverlay: Boolean = true,
     val showPlayerLoadingStatus: Boolean = true,
     val pauseOverlayEnabled: Boolean = true,
+    val showPlayerClock: Boolean = true,
+    val showPlayerBattery: Boolean = true,
     val showParentalGuide: Boolean = true,
     val resizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
     val holdToSpeedEnabled: Boolean = true,
@@ -161,6 +163,8 @@ object PlayerSettingsRepository {
     private var showLoadingOverlay = true
     private var showPlayerLoadingStatus = true
     private var pauseOverlayEnabled = true
+    private var showPlayerClock = true
+    private var showPlayerBattery = true
     private var showParentalGuide = true
     private var resizeMode = PlayerResizeMode.Fit
     private var holdToSpeedEnabled = true
@@ -270,6 +274,8 @@ object PlayerSettingsRepository {
         showLoadingOverlay = true
         showPlayerLoadingStatus = true
         pauseOverlayEnabled = true
+        showPlayerClock = true
+        showPlayerBattery = true
         showParentalGuide = true
         resizeMode = PlayerResizeMode.Fit
         holdToSpeedEnabled = true
@@ -373,6 +379,8 @@ object PlayerSettingsRepository {
         showLoadingOverlay = PlayerSettingsStorage.loadShowLoadingOverlay() ?: true
         showPlayerLoadingStatus = PlayerSettingsStorage.loadShowPlayerLoadingStatus() ?: true
         pauseOverlayEnabled = PlayerSettingsStorage.loadPauseOverlayEnabled() ?: true
+        showPlayerClock = PlayerSettingsStorage.loadShowPlayerClock() ?: true
+        showPlayerBattery = PlayerSettingsStorage.loadShowPlayerBattery() ?: true
         showParentalGuide = PlayerSettingsStorage.loadShowParentalGuide() ?: true
         resizeMode = PlayerSettingsStorage.loadResizeMode()
             ?.let { runCatching { PlayerResizeMode.valueOf(it) }.getOrNull() }
@@ -594,6 +602,22 @@ object PlayerSettingsRepository {
         pauseOverlayEnabled = enabled
         publish()
         PlayerSettingsStorage.savePauseOverlayEnabled(enabled)
+    }
+
+    fun setShowPlayerClock(enabled: Boolean) {
+        ensureLoaded()
+        if (showPlayerClock == enabled) return
+        showPlayerClock = enabled
+        publish()
+        PlayerSettingsStorage.saveShowPlayerClock(enabled)
+    }
+
+    fun setShowPlayerBattery(enabled: Boolean) {
+        ensureLoaded()
+        if (showPlayerBattery == enabled) return
+        showPlayerBattery = enabled
+        publish()
+        PlayerSettingsStorage.saveShowPlayerBattery(enabled)
     }
 
     fun setShowParentalGuide(enabled: Boolean) {
@@ -1490,6 +1514,8 @@ object PlayerSettingsRepository {
             showLoadingOverlay = showLoadingOverlay,
             showPlayerLoadingStatus = showPlayerLoadingStatus,
             pauseOverlayEnabled = pauseOverlayEnabled,
+            showPlayerClock = showPlayerClock,
+            showPlayerBattery = showPlayerBattery,
             showParentalGuide = showParentalGuide,
             resizeMode = resizeMode,
             holdToSpeedEnabled = holdToSpeedEnabled,

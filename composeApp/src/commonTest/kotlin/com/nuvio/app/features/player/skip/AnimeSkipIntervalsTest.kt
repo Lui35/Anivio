@@ -71,6 +71,7 @@ class AnimeSkipIntervalsTest {
                 SkipInterval(0.0, 30.0, "recap", "animeskip"),
                 SkipInterval(30.0, 90.0, "op", "animeskip"),
                 SkipInterval(1300.0, 1390.0, "ed", "animeskip"),
+                SkipInterval(1390.0, 1430.0, "preview", "animeskip"),
             ),
             result,
         )
@@ -99,7 +100,7 @@ class AnimeSkipIntervalsTest {
             ep(ts(0.0, "Intro"), ts(130.0, "Recap"), ts(300.0, "Canon"), ts(1300.0, "Credits"), ts(1395.0, "Preview")),
         ).bestAnimeSkipIntervals()
 
-        assertEquals(listOf("op", "recap", "ed"), result.map { it.type })
+        assertEquals(listOf("op", "recap", "ed", "preview"), result.map { it.type })
     }
 
     @Test

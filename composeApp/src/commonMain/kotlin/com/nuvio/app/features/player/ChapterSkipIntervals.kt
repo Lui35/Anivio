@@ -1,7 +1,7 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.features.player.skip.SkipInterval
-import com.nuvio.app.features.player.skip.segmentCategory
+import com.nuvio.app.features.player.skip.SkipIntroRepository
 
 /**
  * Derive skip intervals from container chapters (MKV/Matroska).
@@ -77,6 +77,7 @@ internal object ChapterSkipIntervals {
     private fun classifyTitle(title: String?): ChapterType? {
         if (title.isNullOrBlank()) return null
         if (POST_CREDITS_PATTERN.containsMatchIn(title)) return ChapterType.POST_CREDITS
+        if (title.trim().lowercase() in setOf("preview", "next episode preview", "next time")) return ChapterType.PREVIEW
         if (OPENING_PATTERN.matches(title)) return ChapterType.OPENING
         if (ENDING_PATTERN.matches(title)) return ChapterType.ENDING
         if (CREDITS_PATTERN.matches(title)) return ChapterType.ENDING
@@ -89,6 +90,7 @@ internal object ChapterSkipIntervals {
         OPENING("intro"),
         ENDING("outro"),
         RECAP("recap"),
+        PREVIEW("preview"),
         INTRO("intro"),
         POST_CREDITS("post-credits"),
     }
@@ -100,32 +102,15 @@ internal object ChapterSkipIntervals {
     )
 }
 
-/**
- * Merge chapter intervals (higher priority) with API intervals (lower priority).
- * Per category (opening/ending/recap), chapters win. API intervals fill gaps.
- * Uncategorized intervals (post-credits, movie-credits) are kept from both sources.
- *
- * For movies, API results take full priority when they have any data, because
- * IntroDB provides movie-credits + post-credits with proper trimming.
- */
+/** Prefer file chapters, retaining provider warnings when credits contain story scenes. */
 internal fun mergeSkipIntervals(
     apiIntervals: List<SkipInterval>,
     chapterIntervals: List<SkipInterval>,
-    isMovie: Boolean = false
+    isMovie: Boolean = false,
 ): List<SkipInterval> {
-    if (chapterIntervals.isEmpty()) return apiIntervals
-    if (apiIntervals.isEmpty()) return chapterIntervals
-    if (isMovie && apiIntervals.isNotEmpty()) return apiIntervals
-    val chosen = LinkedHashMap<String, SkipInterval>()
-    for (interval in chapterIntervals) {
-        val category = segmentCategory(interval.type) ?: continue
-        chosen.getOrPut(category) { interval }
+    if (isMovie && apiIntervals.any { it.type == "movie-credits" }) {
+        val scenes = chapterIntervals.filter { it.type == "post-credits" || it.type == "preview" }
+        return SkipIntroRepository.mergeByPriority(apiIntervals, scenes)
     }
-    for (interval in apiIntervals) {
-        val category = segmentCategory(interval.type) ?: continue
-        chosen.getOrPut(category) { interval }
-    }
-    val uncategorized = (chapterIntervals + apiIntervals)
-        .filter { segmentCategory(it.type) == null }
-    return chosen.values.toList() + uncategorized
+    return SkipIntroRepository.mergeByPriority(chapterIntervals, apiIntervals)
 }

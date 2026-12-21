@@ -10,6 +10,9 @@ internal const val AUTO_SKIP_NOTIFICATION_DURATION_MS = 1_400L
 internal suspend fun SkipInterval.autoSkipNotificationMessage(seekPositionMs: Long): String? {
     val resource = when (AutoSkipSegmentType.fromSkipIntervalType(type)) {
         AutoSkipSegmentType.INTRO -> Res.string.player_auto_skip_intro_notification
+        AutoSkipSegmentType.MIXED_INTRO -> Res.string.player_auto_skip_mixed_intro_notification
+        AutoSkipSegmentType.MIXED_OUTRO -> Res.string.player_auto_skip_mixed_outro_notification
+        AutoSkipSegmentType.PREVIEW -> Res.string.player_auto_skip_preview_notification
         AutoSkipSegmentType.RECAP -> Res.string.player_auto_skip_recap_notification
         AutoSkipSegmentType.OUTRO -> Res.string.player_auto_skip_outro_notification
         AutoSkipSegmentType.MOVIE_CREDITS -> Res.string.player_auto_skip_movie_credits_notification
