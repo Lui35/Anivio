@@ -430,6 +430,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
         enter = fadeIn(),
         exit = fadeOut(),
     ) {
+        val canChooseNext = nextEpisodeAutoPlayAutomatic ||
+            (!nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null)
         PlayerControlsShell(
             title = title,
             streamTitle = activeStreamTitle,
@@ -448,12 +450,13 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             releaseInfo = metaUiState.meta?.takeIf { it.id == parentMetaId }?.releaseInfo,
             badges = playerBadges,
             hideDetails = activeSkipInterval != null && !skipIntervalDismissed,
-            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
+            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true && canChooseNext) {
                 {
                     if (!partyBlocksControl()) playNextEpisode()
                 }
             } else null,
-            onHoldNextEpisodeClick = if (alternateNextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
+            skipFillerOnTap = (nextEpisodeInfo?.skippedFillerCount ?: 0) > 0,
+            onHoldNextEpisodeClick = if (alternateNextEpisodeInfo?.hasAired == true && canChooseNext) {
                 {
                     if (!partyBlocksControl()) playNextEpisode(useAlternate = true)
                 }

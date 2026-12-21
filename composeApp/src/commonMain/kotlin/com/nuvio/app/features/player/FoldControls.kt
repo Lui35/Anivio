@@ -121,6 +121,7 @@ internal fun FoldControls(
     pcEnhanceActive: Boolean = false,
     pcEnhanceLoading: Boolean = false,
     onNextEpisodeClick: (() -> Unit)?,
+    skipFillerOnTap: Boolean = false,
     onHoldNextEpisodeClick: (() -> Unit)? = null,
     onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     onTogglePlayback: () -> Unit,
@@ -220,6 +221,7 @@ internal fun FoldControls(
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
                 onNextEpisodeClick = onNextEpisodeClick?.let(interact),
+                skipFillerOnTap = skipFillerOnTap,
                 onHoldNextEpisodeClick = onHoldNextEpisodeClick?.let(interact),
                 onNextEpisodeHoldActiveChanged = { active ->
                     if (active) onInteraction()
@@ -393,6 +395,7 @@ private fun NowPlayingTile(
     episodeNumber: Int?,
     episodeTitle: String?,
     onNextEpisodeClick: (() -> Unit)?,
+    skipFillerOnTap: Boolean = false,
     onHoldNextEpisodeClick: (() -> Unit)? = null,
     onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -425,6 +428,7 @@ private fun NowPlayingTile(
             }
             if (onNextEpisodeClick != null) {
                 NextEpisodeActionButton(
+                    skipFillerOnTap = skipFillerOnTap,
                     description = stringResource(Res.string.player_next_episode),
                     onTap = onNextEpisodeClick,
                     onHoldComplete = onHoldNextEpisodeClick,

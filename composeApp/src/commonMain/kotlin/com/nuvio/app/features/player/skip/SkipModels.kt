@@ -23,6 +23,7 @@ data class NextEpisodeInfo(
     val unairedMessage: String?,
     val isFiller: Boolean = false,
     val skippedFillerCount: Int = 0,
+    val isRecap: Boolean = false,
 )
 
 enum class NextEpisodeThresholdMode {

@@ -76,6 +76,10 @@ import nuvio.composeapp.generated.resources.compose_player_episode_title_format
 import nuvio.composeapp.generated.resources.detail_btn_play
 import nuvio.composeapp.generated.resources.player_next_episode
 import nuvio.composeapp.generated.resources.player_next_episode_filler_tag
+import nuvio.composeapp.generated.resources.player_next_episode_skip_filler
+import nuvio.composeapp.generated.resources.player_next_episode_recap_tag
+import nuvio.composeapp.generated.resources.player_next_episode_hold_for_recap
+import nuvio.composeapp.generated.resources.player_next_episode_hold_countdown
 import nuvio.composeapp.generated.resources.player_next_episode_finding_source
 import nuvio.composeapp.generated.resources.player_loading_preparing
 import nuvio.composeapp.generated.resources.player_next_episode_hold_for_filler
@@ -97,7 +101,7 @@ import kotlin.math.ceil
 internal const val NEXT_EPISODE_HOLD_DURATION_MS = 3_000
 private const val NEXT_EPISODE_HOLD_GRACE_MS = 450L
 private const val NEXT_EPISODE_HOLD_ACTIVE_MS = NEXT_EPISODE_HOLD_DURATION_MS - NEXT_EPISODE_HOLD_GRACE_MS.toInt()
-private val FILLER_ACCENT_COLOR = Color(0xFFF5C518)
+internal val FILLER_ACCENT_COLOR = Color(0xFFF5C518)
 
 @Stable
 internal class NextEpisodeHoldState {
@@ -189,6 +193,10 @@ fun NextEpisodeCard(
 
     PlatformBackHandler(enabled = visible, onBack = onDismiss)
     val isPlayable = nextEpisode.hasAired
+    val skipping = stillWatchingCountdownSec == null && nextEpisode.skippedFillerCount > 0
+    val highlight = stillWatchingCountdownSec == null && (nextEpisode.isFiller || skipping)
+    val immediate = if (skipping) alternateEpisode else nextEpisode
+    val actionColor = if (highlight && isPlayable) FILLER_ACCENT_COLOR else Color.White
     var pressed by remember(nextEpisode.videoId, visible) { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         if (pressed) 0.96f else 1f,
@@ -238,12 +246,12 @@ fun NextEpisodeCard(
         val shape = RoundedCornerShape(16.dp)
         val borderColor = when {
             holdState.isHoldEngaged -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-            nextEpisode.isFiller -> FILLER_ACCENT_COLOR.copy(alpha = 0.45f)
+            highlight -> FILLER_ACCENT_COLOR.copy(alpha = 0.45f)
             else -> Color.White.copy(alpha = 0.12f)
         }
         Column(
             modifier = Modifier
-                .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else 304.dp)
+                .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else if (highlight) 352.dp else 304.dp)
                 .graphicsLayer {
                     translationX = animatedOffsetX
                     scaleX = pressScale
@@ -368,6 +376,8 @@ fun NextEpisodeCard(
                     val headerText = when {
                         stillWatchingCountdownSec != null ->
                             stringResource(Res.string.player_still_watching_title)
+                        immediate?.isRecap == true ->
+                            stringResource(Res.string.player_next_episode_recap_tag, immediate.episode)
                         nextEpisode.skippedFillerCount == 1 ->
                             stringResource(Res.string.player_next_episode_skips_filler_one)
                         nextEpisode.skippedFillerCount > 1 ->
@@ -377,7 +387,7 @@ fun NextEpisodeCard(
                         else ->
                             stringResource(Res.string.player_next_episode)
                     }
-                    val headerColor = if (stillWatchingCountdownSec == null && nextEpisode.isFiller) {
+                    val headerColor = if (highlight) {
                         FILLER_ACCENT_COLOR
                     } else {
                         Color.White.copy(alpha = 0.8f)
@@ -422,7 +432,11 @@ fun NextEpisodeCard(
                     } else null
                     val holdHint = if (isAlternatePlayable) {
                         if (alternateEpisode.isFiller) {
-                            stringResource(Res.string.player_next_episode_hold_for_filler, alternateEpisode.episode)
+                            stringResource(
+                                if (alternateEpisode.isRecap) Res.string.player_next_episode_hold_for_recap
+                                else Res.string.player_next_episode_hold_for_filler,
+                                alternateEpisode.episode,
+                            )
                         } else {
                             stringResource(Res.string.player_next_episode_hold_to_skip_filler, alternateEpisode.episode)
                         }
@@ -432,6 +446,9 @@ fun NextEpisodeCard(
                         stillWatchingCountdownSec != null ->
                             stringResource(Res.string.player_still_watching_countdown, stillWatchingCountdownSec)
                         !isPlayable && !nextEpisode.unairedMessage.isNullOrBlank() -> nextEpisode.unairedMessage
+                        holdHint != null && autoPlayCountdownSec != null ->
+                            stringResource(Res.string.player_next_episode_hold_countdown, holdHint, autoPlayCountdownSec)
+                        holdHint != null -> holdHint
                         isAutoPlaySearching && autoPlaySourceName != null -> stringResource(Res.string.player_loading_preparing)
                         isAutoPlaySearching -> stringResource(Res.string.player_next_episode_finding_source)
                         !autoPlaySourceName.isNullOrBlank() && autoPlayCountdownSec != null ->
@@ -440,7 +457,7 @@ fun NextEpisodeCard(
                                 autoPlaySourceName,
                                 autoPlayCountdownSec,
                             )
-                        else -> holdHint
+                        else -> null
                     }
                     // Reserve the status line so the tap target stays still during lookup.
                     Spacer(modifier = Modifier.height(2.dp))
@@ -459,7 +476,7 @@ fun NextEpisodeCard(
                     modifier = Modifier
                         .padding(start = 4.dp)
                         .clip(CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                        .border(1.dp, actionColor.copy(alpha = if (highlight) 0.65f else 0.2f), CircleShape)
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -468,16 +485,16 @@ fun NextEpisodeCard(
                     } else Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = null,
-                        tint = if (isPlayable) Color.White else Color.White.copy(alpha = 0.65f),
+                        tint = if (isPlayable) actionColor else Color.White.copy(alpha = 0.65f),
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
                         text = if (isPlayable) {
-                            stringResource(Res.string.detail_btn_play)
+                            stringResource(if (skipping) Res.string.player_next_episode_skip_filler else Res.string.detail_btn_play)
                         } else {
                             stringResource(Res.string.player_next_episode_unaired)
                         },
-                        color = if (isPlayable) Color.White else Color.White.copy(alpha = 0.72f),
+                        color = if (isPlayable) actionColor else Color.White.copy(alpha = 0.72f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(start = 3.dp),
                     )

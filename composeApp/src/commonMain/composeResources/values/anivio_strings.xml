@@ -44,6 +44,10 @@
     <string name="settings_playback_next_episode_filler_mode_off_description">Always advance to the next episode without filler detection.</string>
     <string name="player_next_episode_skips_filler_one">Next • Skips 1 filler</string>
     <string name="player_next_episode_skips_filler_many">Next • Skips %1$d fillers</string>
+    <string name="player_next_episode_skip_filler">Skip filler</string>
+    <string name="player_next_episode_recap_tag">Next • Ep %1$d recap</string>
+    <string name="player_next_episode_hold_countdown">%1$s • %2$ds</string>
+    <string name="player_next_episode_hold_for_recap">Hold 3s to play Ep %1$d</string>
     <string name="player_next_episode_filler_tag">Next • Filler</string>
     <string name="player_next_episode_hold_for_filler">Hold 3s for filler (Ep %1$d)</string>
     <string name="player_next_episode_hold_to_skip_filler">Hold 3s to skip to Ep %1$d</string>

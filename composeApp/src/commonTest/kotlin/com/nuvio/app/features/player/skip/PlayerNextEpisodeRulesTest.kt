@@ -1,6 +1,9 @@
 package com.nuvio.app.features.player.skip
 
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.details.AnimeEpisodeClassification
+import com.nuvio.app.features.details.classification
+import com.nuvio.app.features.details.needsClassification
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -18,6 +21,28 @@ class PlayerNextEpisodeRulesTest {
         episode = number,
         filler = filler,
     )
+
+    @Test
+    fun recapFollowedByFillerSkipsToFirstAvailableEpisodeAndKeepsRecapForHold() {
+        val recap = episode(66, filler = false)
+        val lookup = AnimeEpisodeClassification(filler = false, recap = true)
+        assertTrue(recap.needsClassification(includeRecap = true))
+        assertFalse(recap.needsClassification(includeRecap = false))
+        val videos = listOf(
+            episode(65), recap, episode(67, filler = true), episode(68).copy(recap = true),
+            episode(69).copy(available = false), episode(70, filler = false),
+        )
+        fun resolve(includeRecap: Boolean) = PlayerNextEpisodeRules.resolveNextEpisodeWithFiller(
+            videos, 1, 65, NextEpisodeFillerMode.SKIP_ON_TAP,
+        ) { video ->
+            video.classification(if (video == recap) lookup else null).isFiller(includeRecap) == true
+        }
+        val result = resolve(true)
+        assertEquals(70, result.primary?.episode)
+        assertEquals(66, result.alternate?.episode)
+        assertEquals(3, result.skippedFillerCount)
+        assertEquals(66, resolve(false).primary?.episode)
+    }
 
     @Test
     fun postCreditsSkipStartsAtTheOutroFollowedByAnExplicitScene() {

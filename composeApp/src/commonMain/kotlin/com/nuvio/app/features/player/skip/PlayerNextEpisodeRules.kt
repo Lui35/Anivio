@@ -35,6 +35,9 @@ object PlayerNextEpisodeRules {
         return sortedEpisodes.getOrNull(currentIndex + 1)
     }
 
+    internal fun isAvailableSkipTarget(video: MetaVideo): Boolean =
+        video.available && hasEpisodeAired(video.released)
+
     fun resolveNextEpisodeWithFiller(
         videos: List<MetaVideo>,
         currentSeason: Int?,
@@ -60,10 +63,11 @@ object PlayerNextEpisodeRules {
             return NextEpisodeResolution(primary = immediateNext)
         }
 
-        var fillerCount = 0
+        var fillerCount = 1
         var firstCanon: MetaVideo? = null
-        for (idx in (currentIndex + 1) until sortedEpisodes.size) {
+        for (idx in (currentIndex + 2) until sortedEpisodes.size) {
             val candidate = sortedEpisodes[idx]
+            if (!isAvailableSkipTarget(candidate)) continue
             if (isFiller(candidate)) {
                 fillerCount++
             } else {

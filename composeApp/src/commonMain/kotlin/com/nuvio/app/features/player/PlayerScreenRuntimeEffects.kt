@@ -23,6 +23,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.nuvio.app.features.addons.AddonPlayerAction
+import com.nuvio.app.features.details.AnimeEpisodeClassification
+import com.nuvio.app.features.details.classification
+import com.nuvio.app.features.details.needsClassification
 import com.nuvio.app.features.details.AnimeFillerRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaVideo
@@ -840,12 +843,16 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         parentMetaId,
         activeSeasonNumber,
         activeEpisodeNumber,
-        watchProgressUiState.entries,
+        if (shuffleSettings.enabled) watchProgressUiState.entries else null,
         watchedUiState.watchedKeys,
         playerSettingsUiState.nextEpisodeFillerMode,
         metaScreenSettingsUiState.includeRecapAsFiller,
         networkCondition,
     ) {
+        val includeRecap = metaScreenSettingsUiState.includeRecapAsFiller
+        val lookedUpByVideoId = mutableMapOf<String, AnimeEpisodeClassification>()
+        fun MetaVideo.status() = classification(lookedUpByVideoId[id])
+
         fun MetaVideo.toNextEpisodeInfo(
             isFiller: Boolean = false,
             skippedFillerCount: Int = 0,
@@ -883,15 +890,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     "$airsPrefix ${released ?: tbaLabel}"
                 } else null,
                 isFiller = isFiller,
+                isRecap = isFiller && includeRecap && status().recap == true,
                 skippedFillerCount = skippedFillerCount,
             )
         }
 
-        if (!isSeries || playerMetaVideos.isEmpty()) {
-            nextEpisodeInfo = null
-            alternateNextEpisodeInfo = null
-            return@LaunchedEffect
-        }
+        // Never offer the previous episode's target while classification is pending.
+        nextEpisodeInfo = null
+        alternateNextEpisodeInfo = null
+        if (!isSeries || playerMetaVideos.isEmpty()) return@LaunchedEffect
         val curSeason = activeSeasonNumber ?: return@LaunchedEffect
         val curEpisode = activeEpisodeNumber ?: return@LaunchedEffect
         if (shuffleSettings.enabled) {
@@ -902,29 +909,32 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                 ShuffleSurface.PLAYBACK, current = curSeason to curEpisode,
             )
             nextEpisodeInfo = nextVideo?.toNextEpisodeInfo()
-            alternateNextEpisodeInfo = null
             return@LaunchedEffect
         }
 
         EpisodeShuffleRepository.shuffle.clearSelection(profileId, parentMetaId, ShuffleSurface.PLAYBACK)
         val fillerMode = playerSettingsUiState.nextEpisodeFillerMode
-        val syncResolution = PlayerNextEpisodeRules.resolveNextEpisodeWithFiller(
-            videos = playerMetaVideos,
-            currentSeason = curSeason,
-            currentEpisode = curEpisode,
-            mode = fillerMode,
-            isFiller = { it.filler == true },
-        )
-        nextEpisodeInfo = syncResolution.primary?.toNextEpisodeInfo(
-            isFiller = syncResolution.primaryIsFiller,
-            skippedFillerCount = if (!syncResolution.primaryIsFiller) syncResolution.skippedFillerCount else 0,
-        )
-        alternateNextEpisodeInfo = syncResolution.alternate?.toNextEpisodeInfo(
-            isFiller = syncResolution.alternateIsFiller,
-            skippedFillerCount = if (!syncResolution.alternateIsFiller) syncResolution.skippedFillerCount else 0,
-        )
+        fun publishNextEpisode() {
+            val resolved = PlayerNextEpisodeRules.resolveNextEpisodeWithFiller(
+                videos = playerMetaVideos,
+                currentSeason = curSeason,
+                currentEpisode = curEpisode,
+                mode = fillerMode,
+                isFiller = { it.status().isFiller(includeRecap) == true },
+            )
+            nextEpisodeInfo = resolved.primary?.toNextEpisodeInfo(
+                isFiller = resolved.primaryIsFiller,
+                skippedFillerCount = if (!resolved.primaryIsFiller) resolved.skippedFillerCount else 0,
+            )
+            alternateNextEpisodeInfo = resolved.alternate?.toNextEpisodeInfo(
+                isFiller = resolved.alternateIsFiller,
+                skippedFillerCount = if (!resolved.alternateIsFiller) resolved.skippedFillerCount else 0,
+            )
+        }
 
-        if (fillerMode == NextEpisodeFillerMode.OFF || isNetworkOffline() || !isLikelyAnimeContent()) {
+        val offline = isNetworkOffline()
+        if (fillerMode == NextEpisodeFillerMode.OFF || !isLikelyAnimeContent()) {
+            publishNextEpisode()
             return@LaunchedEffect
         }
 
@@ -932,33 +942,33 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         val currentIndex = sortedEpisodes.indexOfFirst {
             it.season == curSeason && it.episode == curEpisode
         }
-        if (currentIndex < 0) return@LaunchedEffect
-        val upcoming = sortedEpisodes.drop(currentIndex + 1)
-        if (upcoming.isEmpty()) return@LaunchedEffect
+        if (currentIndex < 0 || currentIndex == sortedEpisodes.lastIndex) {
+            publishNextEpisode()
+            return@LaunchedEffect
+        }
 
-        val includeRecap = metaScreenSettingsUiState.includeRecapAsFiller
-        val lookedUpByVideoId = mutableMapOf<String, Boolean>()
-        val directPages = mutableMapOf<Int, Map<Int, Boolean>>()
+        val directPages = mutableMapOf<Int, Map<Int, AnimeEpisodeClassification>>()
         val simklIdsBySeason = mutableMapOf<Int, SimklIdResolver.ResolvedIds?>()
         val simklEpisodeMappingById = mutableMapOf<Long, List<SimklIdResolver.EpisodeMapping>>()
-        val malPages = mutableMapOf<Pair<Int, Int>, Map<Int, Boolean>>()
+        val malPages = mutableMapOf<Pair<Int, Int>, Map<Int, AnimeEpisodeClassification>>()
         val imdbId = parentMetaId.takeIf { it.startsWith("tt") }
             ?: matchingPlayerMeta()?.imdbId?.takeIf { it.startsWith("tt") }
 
-        for (candidate in upcoming.take(500)) {
-            val explicit = candidate.filler
-            if (explicit != null) {
-                if (!explicit) break
+        for (index in currentIndex + 1 until sortedEpisodes.size) {
+            val candidate = sortedEpisodes[index]
+            if (index > currentIndex + 1 && !PlayerNextEpisodeRules.isAvailableSkipTarget(candidate)) continue
+            if (!candidate.needsClassification(includeRecap)) {
+                if (candidate.status().isFiller(includeRecap) != true) break
                 continue
             }
             val directNumber = candidate.animeEpisodeNumber(parentMetaId)
             val status = if (directNumber != null) {
                 val page = animeEpisodePage(directNumber)
                 val pageMap = directPages.getOrPut(page) {
-                    AnimeFillerRepository.lookup(parentMetaId, page, includeRecap = includeRecap)
+                    AnimeFillerRepository.lookup(parentMetaId, page, cacheOnly = offline)
                 }
                 pageMap[directNumber]
-            } else if (imdbId != null && candidate.season != null && candidate.episode != null) {
+            } else if (!offline && imdbId != null && candidate.season != null && candidate.episode != null) {
                 val candSeason = candidate.season
                 val candEp = candidate.episode
                 val simklIds = simklIdsBySeason.getOrPut(candSeason) {
@@ -973,7 +983,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     }?.animeEpisode ?: candEp
                     val page = animeEpisodePage(mappedEp)
                     val pageMap = malPages.getOrPut(malId to page) {
-                        AnimeFillerRepository.lookupByMalId(malId, page, includeRecap = includeRecap)
+                        AnimeFillerRepository.lookupByMalId(malId, page)
                     }
                     pageMap[mappedEp]
                 } else null
@@ -982,26 +992,10 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             if (status != null) {
                 lookedUpByVideoId[candidate.id] = status
             }
-            if (status != true) break
+            if (candidate.status().isFiller(includeRecap) != true) break
         }
 
-        if (lookedUpByVideoId.isNotEmpty()) {
-            val resolved = PlayerNextEpisodeRules.resolveNextEpisodeWithFiller(
-                videos = playerMetaVideos,
-                currentSeason = curSeason,
-                currentEpisode = curEpisode,
-                mode = fillerMode,
-                isFiller = { (it.filler ?: lookedUpByVideoId[it.id]) == true },
-            )
-            nextEpisodeInfo = resolved.primary?.toNextEpisodeInfo(
-                isFiller = resolved.primaryIsFiller,
-                skippedFillerCount = if (!resolved.primaryIsFiller) resolved.skippedFillerCount else 0,
-            )
-            alternateNextEpisodeInfo = resolved.alternate?.toNextEpisodeInfo(
-                isFiller = resolved.alternateIsFiller,
-                skippedFillerCount = if (!resolved.alternateIsFiller) resolved.skippedFillerCount else 0,
-            )
-        }
+        publishNextEpisode()
     }
 
     LaunchedEffect(playbackSnapshot.isEnded) {
@@ -1021,6 +1015,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         isScrubbingTimeline,
         errorMessage,
         nextEpisodeInfo,
+        isHoldingNextEpisode,
         skipIntervals,
         playerSettingsUiState.nextEpisodeThresholdMode,
         playerSettingsUiState.nextEpisodeThresholdPercent,
@@ -1030,7 +1025,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         nextEpisodeCardDismissed,
     ) {
         val shouldShow = nextEpisodeInfo != null && !nextEpisodeCardDismissed && isAtNextEpisodeThreshold()
-        val shouldAutoPlay = shouldShow && isAtNextEpisodeAutoPlayThreshold()
+        val shouldAutoPlay = shouldShow && !isHoldingNextEpisode && isAtNextEpisodeAutoPlayThreshold()
         if (nextEpisodeAutoPlayAutomatic &&
             (!shouldAutoPlay || !playerSettingsUiState.streamAutoPlayNextEpisodeEnabled)
         ) {

@@ -68,6 +68,7 @@ import androidx.compose.foundation.shape.CircleShape
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.nuvioTypeScale
+import com.nuvio.app.features.player.skip.FILLER_ACCENT_COLOR
 import com.nuvio.app.features.player.skip.rememberNextEpisodeHoldState
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -150,6 +151,7 @@ internal fun PlayerControlActions(
     onEpisodesClick: (() -> Unit)?,
     onChaptersClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
+    skipFillerOnTap: Boolean = false,
     onHoldNextEpisodeClick: (() -> Unit)? = null,
     onNextEpisodeHoldActiveChanged: (Boolean) -> Unit = {},
     onSpeedClick: () -> Unit,
@@ -196,6 +198,7 @@ internal fun PlayerControlActions(
                 actions.take(if (expanded) actions.size else 5).forEach { action ->
                     if (action.isNextEpisode) {
                         NextEpisodeActionButton(
+                            skipFillerOnTap = skipFillerOnTap,
                             description = action.description,
                             onTap = {
                                 onInteraction()
@@ -320,12 +323,14 @@ internal fun PcEnhanceHeaderActionButton(
 @Composable
 internal fun NextEpisodeActionButton(
     description: String,
+    skipFillerOnTap: Boolean = false,
     onTap: () -> Unit,
     onHoldComplete: (() -> Unit)?,
     onHoldActiveChanged: (Boolean) -> Unit = {},
     iconSize: Dp = 40.dp,
     shape: Shape = CircleShape,
 ) {
+    val label = if (skipFillerOnTap) stringResource(Res.string.player_next_episode_skip_filler) else description
     val hasHoldAction = onHoldComplete != null
     val holdState = rememberNextEpisodeHoldState(
         enabled = true,
@@ -376,7 +381,7 @@ internal fun NextEpisodeActionButton(
                 }
             }
             .semantics {
-                contentDescription = description
+                contentDescription = label
                 onClick { currentOnTap(); true }
             },
         contentAlignment = Alignment.Center,
@@ -392,8 +397,8 @@ internal fun NextEpisodeActionButton(
         }
         Icon(
             imageVector = Icons.Rounded.SkipNext,
-            contentDescription = description,
-            tint = Color.White,
+            contentDescription = label,
+            tint = if (hasHoldAction) FILLER_ACCENT_COLOR else Color.White,
             modifier = Modifier.size(iconSize),
         )
     }

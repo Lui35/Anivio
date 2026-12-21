@@ -261,6 +261,7 @@ internal object MetaDetailsParser {
                 imdbSeason = video.wholeNumber("imdbSeason"),
                 imdbEpisode = video.wholeNumber("imdbEpisode"),
                 filler = video.boolean("filler") ?: video.boolean("isFiller"),
+                recap = video.boolean("recap") ?: video.boolean("isRecap"),
             )
         }
 

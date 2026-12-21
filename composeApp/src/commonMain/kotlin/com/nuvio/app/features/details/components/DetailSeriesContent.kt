@@ -52,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collectLatest
 import com.nuvio.app.supportsEpisodeArtworkBlur
+import com.nuvio.app.features.details.AnimeEpisodeClassification
+import com.nuvio.app.features.details.classification
+import com.nuvio.app.features.details.needsClassification
 import com.nuvio.app.features.details.AnimeFillerRepository
 import com.nuvio.app.features.details.animeEpisodeNumber
 import com.nuvio.app.features.details.animeEpisodePage
@@ -756,14 +759,14 @@ private fun EpisodeHorizontalRow(
 ) {
     val rowMetrics = rememberEpisodeHorizontalCardMetrics(maxWidthDp)
     val listState = rememberLazyListState()
-    var fillerStatuses by remember(parentMetaId, includeRecapAsFiller) { mutableStateOf(emptyMap<Int, Boolean>()) }
+    var fillerStatuses by remember(parentMetaId, includeRecapAsFiller) { mutableStateOf(emptyMap<Int, AnimeEpisodeClassification>()) }
     LaunchedEffect(parentMetaId, episodes, isAnime, fillerBadgeVisibility, includeRecapAsFiller) {
         if (!isAnime || fillerBadgeVisibility == AnimeFillerBadgeVisibility.HIDDEN) {
             fillerStatuses = emptyMap()
             return@LaunchedEffect
         }
         val numbers = episodes.map { episode ->
-            if (episode.filler == null) episode.animeEpisodeNumber(parentMetaId) else null
+            if (episode.needsClassification(includeRecapAsFiller)) episode.animeEpisodeNumber(parentMetaId) else null
         }
         val loadedPages = mutableSetOf<Int>()
         snapshotFlow {
@@ -772,7 +775,7 @@ private fun EpisodeHorizontalRow(
             }.toSet()
         }.collectLatest { visiblePages ->
             for (page in visiblePages - loadedPages) {
-                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page, includeRecap = includeRecapAsFiller)
+                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page)
                 loadedPages += page
             }
         }
@@ -819,7 +822,7 @@ private fun EpisodeHorizontalRow(
             EpisodeHorizontalCard(
                 video = episode,
                 showWatchStatus = isAnime,
-                filler = episode.filler ?: episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get),
+                filler = episode.classification(episode.animeEpisodeNumber(parentMetaId)?.let(fillerStatuses::get)).isFiller(includeRecapAsFiller),
                 fillerBadgeVisibility = fillerBadgeVisibility,
                 fillerBadgeStyle = fillerBadgeStyle,
                 fallbackImage = fallbackImage,
@@ -1353,13 +1356,14 @@ private fun rememberEpisodeFillerStatus(
     includeRecapAsFiller: Boolean,
 ): Boolean? {
     if (fillerBadgeVisibility == AnimeFillerBadgeVisibility.HIDDEN) return null
-    episode.filler?.let { return it }
-    val number = episode.animeEpisodeNumber(parentId) ?: return null
-    var status by remember(parentId, number, includeRecapAsFiller) { mutableStateOf<Boolean?>(null) }
+    val local = episode.classification().isFiller(includeRecapAsFiller)
+    if (!episode.needsClassification(includeRecapAsFiller)) return local
+    val number = episode.animeEpisodeNumber(parentId) ?: return local
+    var status by remember(parentId, number) { mutableStateOf<AnimeEpisodeClassification?>(null) }
     LaunchedEffect(parentId, number, includeRecapAsFiller) {
-        status = AnimeFillerRepository.lookup(parentId, animeEpisodePage(number), includeRecap = includeRecapAsFiller)[number]
+        status = AnimeFillerRepository.lookup(parentId, animeEpisodePage(number))[number]
     }
-    return status
+    return episode.classification(status).isFiller(includeRecapAsFiller)
 }
 
 @OptIn(ExperimentalFoundationApi::class)

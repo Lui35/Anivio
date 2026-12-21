@@ -236,7 +236,19 @@ class NextEpisodeCardTest {
         }
     }
 
-    private fun showFillerSkippedCard() {
+    @Test
+    fun recapWarnsBeforePlaybackAndLabelsBothChoices() {
+        showFillerSkippedCard(recap = true)
+        compose.onNodeWithText("Next • Ep 55 recap").assertIsDisplayed()
+        compose.onNodeWithText("Hold 3s to play Ep 55").assertIsDisplayed()
+        compose.onNodeWithText("Skip filler").performTouchInput { down(center); up() }
+        compose.runOnIdle {
+            assertEquals(1, plays)
+            assertEquals(0, alternatePlays)
+        }
+    }
+
+    private fun showFillerSkippedCard(recap: Boolean = false) {
         compose.setContent {
             NuvioTheme {
                 Box(modifier = Modifier.size(640.dp, 360.dp), contentAlignment = Alignment.Center) {
@@ -267,6 +279,7 @@ class NextEpisodeCardTest {
                             isWatched = false,
                             unairedMessage = null,
                             isFiller = true,
+                            isRecap = recap,
                             skippedFillerCount = 0,
                         ),
                         visible = true,

@@ -37,6 +37,15 @@ internal data class AnimeEpisodeClassification(
     }
 }
 
+internal fun MetaVideo.classification(remote: AnimeEpisodeClassification? = null) =
+    AnimeEpisodeClassification(
+        filler = filler ?: remote?.filler,
+        recap = recap ?: remote?.recap,
+    )
+
+internal fun MetaVideo.needsClassification(includeRecap: Boolean): Boolean =
+    classification().isFiller(includeRecap) != true && (filler == null || (includeRecap && recap == null))
+
 internal fun parseEpisodeFillerClassifications(response: JsonObject): Map<Int, AnimeEpisodeClassification> =
     (response["data"] as? JsonArray).orEmpty().mapNotNull { element ->
         val episode = element as? JsonObject ?: return@mapNotNull null
@@ -66,13 +75,14 @@ internal object AnimeFillerRepository {
         val retryAt: TimeMark? = null,
     )
 
-    suspend fun lookup(parentId: String, page: Int, includeRecap: Boolean = true): Map<Int, Boolean> = lock.withLock {
+    suspend fun lookup(parentId: String, page: Int, cacheOnly: Boolean = false): Map<Int, AnimeEpisodeClassification> = lock.withLock {
         val provider = parentId.substringBefore(':').lowercase()
         if (provider !in setOf("mal", "kitsu", "anilist", "anidb")) return@withLock emptyMap()
         val animeId = parentId.substringAfter(':').toIntOrNull()?.takeIf { it > 0 }
             ?: return@withLock emptyMap()
 
         val malId = if (provider == "mal") animeId else mappedIds[parentId] ?: run {
+            if (cacheOnly) return@withLock emptyMap()
             try {
                 val mapping = getObject("https://api.ani.zip/mappings?${provider}_id=$animeId")
                 val ids = mapping["mappings"] as? JsonObject
@@ -90,21 +100,21 @@ internal object AnimeFillerRepository {
             }
         } ?: return@withLock emptyMap()
 
-        lookupByMalIdLocked(malId = malId, page = page, includeRecap = includeRecap)
+        if (cacheOnly) return@withLock pages["mal:$malId" to page]?.classifications.orEmpty()
+        lookupByMalIdLocked(malId = malId, page = page)
     }
 
-    suspend fun lookupByMalId(malId: Int, page: Int, includeRecap: Boolean = true): Map<Int, Boolean> =
+    suspend fun lookupByMalId(malId: Int, page: Int): Map<Int, AnimeEpisodeClassification> =
         if (malId <= 0) emptyMap() else lock.withLock {
-            lookupByMalIdLocked(malId = malId, page = page, includeRecap = includeRecap)
+            lookupByMalIdLocked(malId = malId, page = page)
         }
 
     private suspend fun lookupByMalIdLocked(
         malId: Int,
         page: Int,
-        includeRecap: Boolean,
-    ): Map<Int, Boolean> {
+    ): Map<Int, AnimeEpisodeClassification> {
         val key = "mal:$malId" to page
-        val classifications = pages[key]
+        return pages[key]
             ?.takeIf { it.retryAt?.hasPassedNow() != true }
             ?.classifications
             ?: run {
@@ -122,9 +132,6 @@ internal object AnimeFillerRepository {
                 pages[key] = CachedPage(fetched, retryAt)
                 fetched
             }
-        return classifications.mapNotNull { (number, classification) ->
-            classification.isFiller(includeRecap)?.let { number to it }
-        }.toMap()
     }
 
     private suspend fun getObject(url: String): JsonObject =
