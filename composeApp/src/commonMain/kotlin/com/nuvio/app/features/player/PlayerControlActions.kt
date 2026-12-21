@@ -75,6 +75,7 @@ import kotlin.math.abs
 
 @Composable
 internal fun PlayerToolbar(
+    showDeviceStatus: Boolean,
     isLocked: Boolean,
     onLockToggle: () -> Unit,
     onBack: () -> Unit,
@@ -87,7 +88,11 @@ internal fun PlayerToolbar(
     onSwitchEngineClick: (() -> Unit)? = null,
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Spacer(Modifier.weight(1f))
+        if (showDeviceStatus) {
+            PlayerDeviceStatus(Modifier.weight(1f))
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         if (onSwitchEngineClick != null) {
             PlayerAction(
                 description = stringResource(Res.string.cd_switch_player_engine),

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -171,6 +175,23 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             }
             .focusRequester(keyFocusRequester)
             .focusable()
+            .pointerInput(playbackGesturesEnabled, isInPip) {
+                if (!playbackGesturesEnabled || isInPip) return@pointerInput
+                awaitPointerEventScope {
+                    var lastActivity = 0L
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type != PointerEventType.Enter && event.type != PointerEventType.Move) continue
+                        val hover = event.changes.firstOrNull { !it.pressed && it.type != PointerType.Touch } ?: continue
+                        if (playerControlsLocked || isPanelOpen) continue
+                        if (!controlsVisible || hover.uptimeMillis - lastActivity >= 250L) {
+                            controlsVisible = true
+                            controlsActivityTick += 1
+                            lastActivity = hover.uptimeMillis
+                        }
+                    }
+                }
+            }
             .playerSurfaceTapGestures(
                 layoutSize = layoutSize,
                 playbackGesturesEnabled = playbackGesturesEnabled,
@@ -322,6 +343,14 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             modifier = panelModifier,
         )
         Box(modifier = videoModifier) {
+            if (fold != null && controlsVisible && !playerControlsLocked && !isPanelOpen) {
+                PlayerDeviceStatus(
+                    Modifier.displayCutoutPadding().padding(
+                        horizontal = metrics.horizontalPadding,
+                        vertical = metrics.verticalPadding,
+                    ),
+                )
+            }
             RenderPlaybackOverlays(
                 runtime = runtime,
                 displayedPositionMs = displayedPositionMs,

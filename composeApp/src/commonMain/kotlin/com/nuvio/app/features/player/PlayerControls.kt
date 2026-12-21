@@ -271,6 +271,7 @@ internal fun PlayerControlsShell(
             } else {
                 if (showPlaybackControls) {
                     PlayerToolbar(
+                        showDeviceStatus = !showParentalGuide,
                         isLocked = isLocked,
                         onLockToggle = onLockToggle,
                         onBack = onBack,
@@ -449,6 +450,7 @@ private fun PlayerHeader(
                     modifier = Modifier.graphicsLayer { alpha = metadataAlpha },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (showActions && !showParentalGuide) PlayerDeviceStatus()
                     Text(
                         text = title,
                         style = typeScale.titleLg.copy(
