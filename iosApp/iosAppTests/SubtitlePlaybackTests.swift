@@ -181,3 +181,49 @@ final class AddonSubtitleBeforeFileLoadTests: XCTestCase {
         XCTFail("Subtitle was never added after the file loaded: \(details)")
     }
 }
+
+@MainActor
+final class MetalLayerTests: XCTestCase {
+    func testVideoThreadChangesAttachedLayerOnMainThread() async {
+        let view = UIView()
+        let layer = MetalLayer()
+        view.layer.addSublayer(layer)
+        layer.drawableSize = CGSize(width: 640, height: 360)
+        layer.isOpaque = false
+        // Hold the main queue until the worker returns. No layer change should
+        // be visible yet, and the worker must not wait for the main queue.
+        let submitted = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async(execute: DispatchWorkItem {
+            layer.drawableSize = CGSize(width: 1280, height: 720)
+            layer.drawableSize = .zero
+            layer.isOpaque = true
+            submitted.signal()
+        })
+        XCTAssertEqual(submitted.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(layer.drawableSize, CGSize(width: 640, height: 360))
+        XCTAssertFalse(layer.isOpaque)
+
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertEqual(layer.drawableSize, CGSize(width: 1280, height: 720))
+        XCTAssertTrue(layer.isOpaque)
+    }
+
+    func testInlineLayoutSupersedesPendingRendererResize() async {
+        let layer = MetalLayer()
+        let submitted = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async(execute: DispatchWorkItem {
+            layer.drawableSize = CGSize(width: 640, height: 360)
+            submitted.signal()
+        })
+        XCTAssertEqual(submitted.wait(timeout: .now() + 2), .success)
+        let inlineSize = CGSize(width: 1920, height: 1080)
+        layer.drawableSize = inlineSize
+        XCTAssertEqual(layer.drawableSize, inlineSize)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertEqual(layer.drawableSize, inlineSize)
+    }
+}

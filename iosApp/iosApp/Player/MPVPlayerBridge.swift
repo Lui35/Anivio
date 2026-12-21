@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Metal
 import AVFoundation
 import Libmpv
 import ComposeApp
@@ -383,6 +384,10 @@ final class MPVPlayerViewController: UIViewController {
 
         metalLayer.contentsGravity = .resize
         metalLayer.contentsScale = view.window?.screen.nativeScale ?? UIScreen.main.nativeScale
+        // Match MPV's initial surface before the render thread requests a drawable.
+        metalLayer.device = MTLCreateSystemDefaultDevice()
+        metalLayer.pixelFormat = .rgba16Float
+        metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor
         metalLayer.wantsExtendedDynamicRangeContent = true

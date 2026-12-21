@@ -71,27 +71,80 @@ class MetalLayer: CAMetalLayer {
         pictureInPictureSink?.submit(pixelBuffer, pts: presentationTime, isPictureInPictureFrame: isPictureInPictureFrame)
     }
 
+    // MPV and MoltenVK reconfigure this attached layer on the video output
+    // thread when restoring playback. A synchronous hop can deadlock while
+    // the main thread is reading MPV properties under the same core lock.
+    private func updateLayer(_ change: @escaping () -> Void) {
+        if Thread.isMainThread {
+            change()
+        } else {
+            DispatchQueue.main.async(execute: change)
+        }
+    }
+
+    // A rotation or PiP transition can supersede a queued renderer resize.
+    private let resizeLock = NSLock()
+    private var resizeGeneration: UInt = 0
+
     override var drawableSize: CGSize {
-        get { return super.drawableSize }
+        get { super.drawableSize }
         set {
-            if Int(newValue.width) > 1 && Int(newValue.height) > 1 {
-                super.drawableSize = newValue
+            guard newValue.width >= 2, newValue.height >= 2 else { return }
+            resizeLock.lock()
+            resizeGeneration &+= 1
+            let generation = resizeGeneration
+            resizeLock.unlock()
+            updateLayer {
+                self.resizeLock.lock()
+                let current = self.resizeGeneration == generation
+                self.resizeLock.unlock()
+                if current { super.drawableSize = newValue }
             }
         }
     }
 
+    override var device: MTLDevice? {
+        get { super.device }
+        set { updateLayer { super.device = newValue } }
+    }
+
+    override var pixelFormat: MTLPixelFormat {
+        get { super.pixelFormat }
+        set { updateLayer { super.pixelFormat = newValue } }
+    }
+
+    override var framebufferOnly: Bool {
+        get { super.framebufferOnly }
+        set { updateLayer { super.framebufferOnly = newValue } }
+    }
+
+    override var maximumDrawableCount: Int {
+        get { super.maximumDrawableCount }
+        set { updateLayer { super.maximumDrawableCount = newValue } }
+    }
+
+    override var isOpaque: Bool {
+        get { super.isOpaque }
+        set { updateLayer { super.isOpaque = newValue } }
+    }
+
+    override var magnificationFilter: CALayerContentsFilter {
+        get { super.magnificationFilter }
+        set { updateLayer { super.magnificationFilter = newValue } }
+    }
+
+    override var minificationFilter: CALayerContentsFilter {
+        get { super.minificationFilter }
+        set { updateLayer { super.minificationFilter = newValue } }
+    }
+
+    override var colorspace: CGColorSpace? {
+        get { super.colorspace }
+        set { updateLayer { super.colorspace = newValue } }
+    }
+
     override var wantsExtendedDynamicRangeContent: Bool {
-        get { return super.wantsExtendedDynamicRangeContent }
-        set {
-            if Thread.isMainThread {
-                super.wantsExtendedDynamicRangeContent = newValue
-            } else {
-                // mpv's vo thread sets this during video-output init while it holds the
-                // core lock; a sync hop here deadlocks against main-thread property reads.
-                DispatchQueue.main.async {
-                    super.wantsExtendedDynamicRangeContent = newValue
-                }
-            }
-        }
+        get { super.wantsExtendedDynamicRangeContent }
+        set { updateLayer { super.wantsExtendedDynamicRangeContent = newValue } }
     }
 }
