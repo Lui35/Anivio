@@ -309,6 +309,7 @@ final class MPVPlayerViewController: UIViewController {
     private var pictureInPictureController: PlayerPictureInPictureController?
     var systemControlHandler: PlayerSystemControlHandler?
     var keepsPlaybackInBackground: Bool { pictureInPictureController?.keepsPlaybackAlive == true }
+    private var suspendedInlineVideo = false
     private var lastAppliedDrawableSize: CGSize = .zero
     private var externallyManagedViewSize: CGSize?
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
@@ -317,7 +318,12 @@ final class MPVPlayerViewController: UIViewController {
     /// mpv's sub-add needs a loaded file. An add-on subtitle selected before that (Nuvio restores
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
-    private(set) var isFileLoaded = false
+    private var inlineRecoveryGeneration: UInt?
+    private(set) var isFileLoaded = false {
+        didSet {
+            if !isFileLoaded { inlineRecoveryGeneration = nil }
+        }
+    }
     private var pendingLoadRetryWorkItem: DispatchWorkItem?
     private var mpv: OpaquePointer?
     private var cachedNowPlayingMetadata: CachedNowPlayingMetadata?
@@ -628,13 +634,60 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func setupNotifications() {
+        NotificationCenter.default.addObserver(self, selector: #selector(resignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(becomeActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground),
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
+    // Notification Center and Control Center can cover the app without a background
+    // transition. Use MPV's existing Metal bypass without changing the playback clock.
+    @objc private func resignActive() {
+        guard mpv != nil, !keepsPlaybackInBackground, !metalLayer.nuvioPiPConsumesVideo else { return }
+        inlineRecoveryGeneration = nil
+        suspendedInlineVideo = true
+        metalLayer.nuvioPiPConsumesVideo = true
+    }
+
+    @objc private func becomeActive() {
+        guard suspendedInlineVideo else { return }
+        suspendedInlineVideo = false
+        guard mpv != nil, !keepsPlaybackInBackground else { return }
+        metalLayer.nuvioPiPConsumesVideo = false
+        layoutMetalLayer()
+        command("osd-overlay", args: ["1", "ass-events", ""], checkForErrors: false)
+
+        // A decoder can survive the interruption without presenting another frame.
+        // Recover only the video track, leaving audio, subtitles and timing intact.
+        // PiP may already be watching the next drawable to uncover inline video.
+        guard pictureInPictureController?.waitingForInlinePresentation != true,
+              isFileLoaded, !getFlag("pause"), !getFlag("eof-reached") else { return }
+        let generation = metalLayer.observeNextPresentedDrawable { [weak self] _ in
+            self?.inlineRecoveryGeneration = nil
+        }
+        inlineRecoveryGeneration = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.inlineRecoveryGeneration == generation else { return }
+            self.inlineRecoveryGeneration = nil
+            guard self.mpv != nil, self.isFileLoaded,
+                  self.metalLayer.isCurrentPresentationObserver(generation),
+                  !self.metalLayer.nuvioPiPConsumesVideo, !self.keepsPlaybackInBackground,
+                  UIApplication.shared.applicationState == .active,
+                  !self.getFlag("pause"), !self.getFlag("eof-reached"),
+                  !self.getFlag("seeking"), !self.getFlag("paused-for-cache"),
+                  let track = self.getString("vid"), track != "no" else { return }
+            self.setStringProperty("vid", "no")
+            self.setStringProperty("vid", track)
+        }
+    }
+
     @objc private func enterBackground() {
+        // The background/PiP handoff now owns the Metal bypass.
+        suspendedInlineVideo = false
         guard mpv != nil else { return }
         if pictureInPictureController?.enteredBackground() == true { return }
         pauseBackgroundPlayback()

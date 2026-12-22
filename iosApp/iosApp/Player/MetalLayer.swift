@@ -10,11 +10,21 @@ class MetalLayer: CAMetalLayer {
     private var presentationGeneration: UInt = 0
     private var presentationObserver: (generation: UInt, callback: (TimeInterval) -> Void)?
 
-    func observeNextPresentedDrawable(_ callback: @escaping (TimeInterval) -> Void) {
+    @discardableResult
+    func observeNextPresentedDrawable(_ callback: @escaping (TimeInterval) -> Void) -> UInt {
         pictureInPictureLock.lock()
         presentationGeneration &+= 1
         presentationObserver = (presentationGeneration, callback)
+        let generation = presentationGeneration
         pictureInPictureLock.unlock()
+        return generation
+    }
+
+    // A PiP handoff can cancel or replace the observer while a drawable is in flight.
+    func isCurrentPresentationObserver(_ generation: UInt) -> Bool {
+        pictureInPictureLock.lock()
+        defer { pictureInPictureLock.unlock() }
+        return presentationGeneration == generation
     }
 
     func cancelPresentationObserver() {

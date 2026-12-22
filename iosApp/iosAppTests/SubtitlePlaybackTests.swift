@@ -227,3 +227,44 @@ final class MetalLayerTests: XCTestCase {
         XCTAssertEqual(layer.drawableSize, inlineSize)
     }
 }
+
+@MainActor
+final class PlayerInterruptionTests: XCTestCase {
+    func testTransientOverlayRestoresFramesAndPreservesPause() async throws {
+        let bridge = MPVPlayerBridgeImpl()
+        let window = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first
+        )
+        let previous = window.rootViewController
+        let player = bridge.createPlayerViewController()
+        window.rootViewController = player
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController = previous
+            bridge.destroy()
+        }
+        let layer = try XCTUnwrap(player.view.layer.sublayers?.compactMap { $0 as? MetalLayer }.first)
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "video", withExtension: "mp4"))
+        bridge.loadFile(url: video.absoluteString)
+        let first = expectation(description: "Video is rendering")
+        layer.observeNextPresentedDrawable { _ in first.fulfill() }
+        await fulfillment(of: [first], timeout: 8)
+
+        let center = NotificationCenter.default
+        center.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertTrue(layer.nuvioPiPConsumesVideo)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertFalse(layer.nuvioPiPConsumesVideo)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "no")
+        let resumed = expectation(description: "Inline rendering resumes without reloading the file")
+        layer.observeNextPresentedDrawable { _ in resumed.fulfill() }
+        await fulfillment(of: [resumed], timeout: 4)
+
+        bridge.pause()
+        center.post(name: UIApplication.willResignActiveNotification, object: nil)
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertFalse(layer.nuvioPiPConsumesVideo)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
+    }
+}

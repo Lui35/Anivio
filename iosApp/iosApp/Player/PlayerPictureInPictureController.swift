@@ -40,7 +40,7 @@ final class PlayerPictureInPictureController: NSObject,
     private var isForegroundActive = true
     private var shouldReturnToInline = false
     private var stopRequested = false
-    private var waitingForInlinePresentation = false
+    private(set) var waitingForInlinePresentation = false
     private var restoringInline = false
     private var inlinePresentationPrepared = false
 
