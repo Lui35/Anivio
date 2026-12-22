@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.18",
+          "buildVersion": "182",
+          "date": "2026-12-22T17:00:10Z",
+          "localizedDescription": "- d7a14e03 Fix frozen video after closing Notification Center or Control Center on iOS @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.18/Anivio-1.0.18.ipa",
+          "size": 86080215,
+          "sha256": "3b2d59a85cfdc8628d378f82186364113583f510f39ee4c7ed4f083b2557fb19",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.17",
           "buildVersion": "181",
           "date": "2026-12-21T21:53:26Z",
