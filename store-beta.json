@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.19",
+          "buildVersion": "183",
+          "date": "2026-12-23T10:57:13Z",
+          "localizedDescription": "- e8052014 Recover frozen iOS video and restore inline playback after PiP, overlays and calls @Lui35  \n- ba0d16de Preload the next episode and cache episode lists, filler status and skip timestamps for offline use @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.19/Anivio-1.0.19.ipa",
+          "size": 86133426,
+          "sha256": "0be8efc58b4a8c3e2238da6c27ed61c05ce1f34e697ec492cfdff75f22434537",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.18",
           "buildVersion": "182",
           "date": "2026-12-22T17:00:10Z",
