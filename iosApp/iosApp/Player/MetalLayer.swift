@@ -10,6 +10,12 @@ class MetalLayer: CAMetalLayer {
     private var presentationGeneration: UInt = 0
     private var presentationObserver: (generation: UInt, callback: (TimeInterval) -> Void)?
 
+    var hasPresentationObserver: Bool {
+        pictureInPictureLock.lock()
+        defer { pictureInPictureLock.unlock() }
+        return presentationObserver != nil
+    }
+
     @discardableResult
     func observeNextPresentedDrawable(_ callback: @escaping (TimeInterval) -> Void) -> UInt {
         pictureInPictureLock.lock()

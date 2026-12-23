@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import UIKit
 import ComposeApp
@@ -230,6 +231,29 @@ final class MetalLayerTests: XCTestCase {
 
 @MainActor
 final class PlayerInterruptionTests: XCTestCase {
+    func testPiPStopClearsMessageBeforeNextDrawable() throws {
+        let bridge = MPVPlayerBridgeImpl()
+        let player = bridge.createPlayerViewController()
+        player.loadViewIfNeeded()
+        SystemUI.shared.playerDidBecomeVisible(player)
+        defer {
+            SystemUI.shared.playerDidBecomeHidden(player)
+            bridge.destroy()
+        }
+        let layer = try XCTUnwrap(player.view.layer.sublayers?.compactMap { $0 as? MetalLayer }.first)
+        let owner = try XCTUnwrap(player as? MPVPlayerViewController)
+        let pip = layer.pictureInPictureSink ?? PlayerPictureInPictureController(owner: owner, metalLayer: layer)
+        layer.nuvioPiPConsumesVideo = true
+        owner.setPictureInPicturePlaceholderVisible(true)
+        XCTAssertNotNil(SystemUI.shared.pictureInPictureMessage)
+
+        // Exercise the return path without requiring AVKit PiP support on the simulator.
+        pip.finishInlineReturn()
+        XCTAssertNil(SystemUI.shared.pictureInPictureMessage)
+        XCTAssertFalse(layer.nuvioPiPConsumesVideo)
+        XCTAssertFalse(pip.keepsPlaybackAlive)
+    }
+
     func testTransientOverlayRestoresFramesAndPreservesPause() async throws {
         let bridge = MPVPlayerBridgeImpl()
         let window = try XCTUnwrap(
@@ -245,6 +269,10 @@ final class PlayerInterruptionTests: XCTestCase {
         }
         let layer = try XCTUnwrap(player.view.layer.sublayers?.compactMap { $0 as? MetalLayer }.first)
         let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "video", withExtension: "mp4"))
+        #if targetEnvironment(simulator)
+        // Keep the simulator audio service out of this video presentation test.
+        (player as? MPVPlayerViewController)?.configureAudioOutput(audioOutput: "null")
+        #endif
         bridge.loadFile(url: video.absoluteString)
         let first = expectation(description: "Video is rendering")
         layer.observeNextPresentedDrawable { _ in first.fulfill() }
@@ -260,6 +288,20 @@ final class PlayerInterruptionTests: XCTestCase {
         let resumed = expectation(description: "Inline rendering resumes without reloading the file")
         layer.observeNextPresentedDrawable { _ in resumed.fulfill() }
         await fulfillment(of: [resumed], timeout: 4)
+
+        func interrupt(_ type: AVAudioSession.InterruptionType, resume: Bool = false) {
+            center.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+                        userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue,
+                                   AVAudioSessionInterruptionOptionKey: resume ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : UInt(0)])
+        }
+        interrupt(.began)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
+        interrupt(.ended, resume: true)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "no")
+        interrupt(.began)
+        bridge.pause()
+        interrupt(.ended, resume: true)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
 
         bridge.pause()
         center.post(name: UIApplication.willResignActiveNotification, object: nil)

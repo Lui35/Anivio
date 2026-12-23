@@ -6,6 +6,10 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
     private let callObserver = CXCallObserver()
     private var isActive = false
     private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
+    var onInterruptionBegan: (() -> Void)?
+    var onInterruptionEnded: ((Bool) -> Void)?
+    var onOutputDisconnected: (() -> Void)?
     var onConfigurationChanged: (() -> Void)?
 
     func activate() {
@@ -18,9 +22,26 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
             ) { [weak self] notification in
                 guard let self, self.isActive,
                       let value = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      AVAudioSession.InterruptionType(rawValue: value) == .ended else { return }
-                // Restore the session, but leave the player's play/pause decision unchanged.
-                self.configure()
+                      let type = AVAudioSession.InterruptionType(rawValue: value) else { return }
+                if type == .began {
+                    self.onInterruptionBegan?()
+                } else if type == .ended {
+                    let raw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    self.configure()
+                    self.onInterruptionEnded?(AVAudioSession.InterruptionOptions(rawValue: raw).contains(.shouldResume))
+                }
+            }
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(), queue: .main
+            ) { [weak self] notification in
+                guard let self, self.isActive,
+                      let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+                      let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription,
+                      previous.outputs.contains(where: { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) })
+                else { return }
+                self.onOutputDisconnected?()
             }
         }
         configure()
@@ -28,6 +49,10 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
 
     func deactivate() {
         isActive = false
+        if let routeObserver {
+            NotificationCenter.default.removeObserver(routeObserver)
+            self.routeObserver = nil
+        }
         callObserver.setDelegate(nil, queue: nil)
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
@@ -69,6 +94,7 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
     }
 
     deinit {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }

@@ -40,12 +40,10 @@ final class PlayerPictureInPictureController: NSObject,
     private var isForegroundActive = true
     private var shouldReturnToInline = false
     private var stopRequested = false
-    private(set) var waitingForInlinePresentation = false
     private var restoringInline = false
     private var inlinePresentationPrepared = false
 
-    private func cancelInlinePresentationWait() {
-        waitingForInlinePresentation = false
+    private func resetInlineTransition() {
         restoringInline = false
         inlinePresentationPrepared = false
         frameLock.lock()
@@ -61,20 +59,10 @@ final class PlayerPictureInPictureController: NSObject,
               owner?.isPlayerPlaying == true, owner?.isPlayerLoading == false,
               let metalLayer else { return }
         inlinePresentationPrepared = true
-        waitingForInlinePresentation = true
         // AVKit still needs the existing buffers until its stop animation finishes.
         frameLock.lock()
         feedingRestoreTransition = true
         frameLock.unlock()
-        metalLayer.observeNextPresentedDrawable { [weak self] _ in
-            guard let self, self.waitingForInlinePresentation, !self.isBackground else { return }
-            self.waitingForInlinePresentation = false
-            // Keep inline video covered until AVKit's stop animation also finishes.
-            if !self.isActive, !self.isStarting {
-                self.owner?.setPictureInPicturePlaceholderVisible(false)
-            }
-        }
-        // Arm presentation feedback before allowing MPV's original Metal output.
         metalLayer.nuvioPiPConsumesVideo = false
     }
 
@@ -192,11 +180,6 @@ final class PlayerPictureInPictureController: NSObject,
     }
 
     func updatePlaybackState() {
-        if waitingForInlinePresentation,
-           owner?.isPlayerPlaying != true || owner?.isPlayerLoading == true {
-            cancelInlinePresentationWait()
-            owner?.setPictureInPicturePlaceholderVisible(false)
-        }
         guard let owner, let timebase else { return }
         let position = Double(owner.positionMs) / 1000
         let now = CMTimeGetSeconds(CMTimebaseGetTime(timebase))
@@ -208,8 +191,7 @@ final class PlayerPictureInPictureController: NSObject,
     }
 
     func enteredBackground() -> Bool {
-        if waitingForInlinePresentation { owner?.setPictureInPicturePlaceholderVisible(false) }
-        cancelInlinePresentationWait()
+        resetInlineTransition()
         handoffGeneration &+= 1
         let generation = handoffGeneration
         isBackground = true
@@ -268,17 +250,38 @@ final class PlayerPictureInPictureController: NSObject,
             restoringInline = true
             prepareInlinePresentation()
             controller.stopPictureInPicture()
+            // AVKit may ignore a stop during the system's restore animation.
+            // Reconcile once after the transition, only for this handoff.
+            let generation = handoffGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.handoffGeneration == generation, self.stopRequested,
+                      self.isForegroundActive, !self.isBackground,
+                      UIApplication.shared.applicationState == .active,
+                      let controller = self.controller else { return }
+                if controller.isPictureInPictureActive {
+                    controller.stopPictureInPicture()
+                } else {
+                    self.finishInlineReturn()
+                }
+            }
         } else if !isStarting {
             // AVKit may already have finished a user-initiated enlargement.
-            isActive = false
-            shouldReturnToInline = false
-            metalLayer?.nuvioPiPConsumesVideo = false
+            finishInlineReturn()
+        } else {
+            // Returning quickly can cancel automatic PiP before didStart and
+            // invalidate the timeout that was armed in enteredBackground.
+            let generation = handoffGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.handoffGeneration == generation,
+                      self.isStarting, !self.isBackground, self.isForegroundActive else { return }
+                self.isStarting = false
+                self.restoreInlineIfReady()
+            }
         }
-        // If PiP is still starting, didStart will complete this request.
     }
 
     func invalidate() {
-        cancelInlinePresentationWait()
+        resetInlineTransition()
         owner?.setPictureInPicturePlaceholderVisible(false)
         handoffGeneration &+= 1
         if let sceneActivationObserver {
@@ -302,7 +305,7 @@ final class PlayerPictureInPictureController: NSObject,
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        cancelInlinePresentationWait()
+        resetInlineTransition()
         isStarting = true
         metalLayer?.nuvioPiPConsumesVideo = true
         updatePlaybackState()
@@ -321,7 +324,7 @@ final class PlayerPictureInPictureController: NSObject,
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                    failedToStartPictureInPictureWithError error: Error) {
-        cancelInlinePresentationWait()
+        resetInlineTransition()
         owner?.setPictureInPicturePlaceholderVisible(false)
         handoffGeneration &+= 1
         isStarting = false
@@ -338,14 +341,15 @@ final class PlayerPictureInPictureController: NSObject,
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        prepareInlinePresentation()
-        restoringInline = false
-        frameLock.lock()
-        feedingRestoreTransition = false
-        frameLock.unlock()
-        if !inlinePresentationPrepared || !waitingForInlinePresentation {
-            owner?.setPictureInPicturePlaceholderVisible(false)
-        }
+        guard isActive || isStarting || stopRequested || restoringInline else { return }
+        finishInlineReturn()
+    }
+
+    func finishInlineReturn() {
+        // AVKit has relinquished playback. Never leave the message covering
+        // the player while waiting for a drawable that may not arrive.
+        resetInlineTransition()
+        owner?.setPictureInPicturePlaceholderVisible(false)
         handoffGeneration &+= 1
         isStarting = false
         isActive = false
@@ -353,7 +357,11 @@ final class PlayerPictureInPictureController: NSObject,
         shouldReturnToInline = false
         metalLayer?.nuvioPiPConsumesVideo = isBackground
         NotificationCenter.default.post(name: playerPictureInPictureDidStopNotification, object: nil)
-        if isBackground { owner?.pauseBackgroundPlayback() }
+        if isBackground {
+            owner?.pauseBackgroundPlayback()
+        } else {
+            owner?.recoverInlineVideo()
+        }
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,

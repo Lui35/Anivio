@@ -319,6 +319,10 @@ final class MPVPlayerViewController: UIViewController {
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
     private var inlineRecoveryGeneration: UInt?
+    private var nextVideoProbe: TimeInterval = 0
+    private var resumeAfterInterruption = false
+    private var resumeAfterBackground = false
+    private var backgroundVideoTrack: String?
     private(set) var isFileLoaded = false {
         didSet {
             if !isFileLoaded { inlineRecoveryGeneration = nil }
@@ -330,6 +334,25 @@ final class MPVPlayerViewController: UIViewController {
     private lazy var nowPlayingController = PlayerNowPlayingController(owner: self)
     private lazy var audioSessionController: PlayerAudioSessionController = {
         let controller = PlayerAudioSessionController()
+        controller.onInterruptionBegan = { [weak self] in
+            guard let self, self.mpv != nil else { return }
+            let resume = self.resumeAfterInterruption || self.resumeAfterBackground ||
+                (self.isFileLoaded && !self.getFlag("pause") && !self.getFlag("eof-reached"))
+            self.pausePlayback()
+            self.resumeAfterInterruption = resume
+        }
+        controller.onInterruptionEnded = { [weak self] permitted in
+            guard let self, self.resumeAfterInterruption else { return }
+            self.resumeAfterInterruption = false
+            guard permitted, self.mpv != nil, self.isFileLoaded else { return }
+            if UIApplication.shared.applicationState == .background && !self.keepsPlaybackInBackground {
+                self.resumeAfterBackground = true
+            } else {
+                self.playPlayback()
+                if UIApplication.shared.applicationState == .active { self.recoverInlineVideo() }
+            }
+        }
+        controller.onOutputDisconnected = { [weak self] in self?.pausePlayback() }
         controller.onConfigurationChanged = { [weak self] in
             guard let self, self.mpv != nil else { return }
             self.publishCachedNowPlayingInfoIfNeeded()
@@ -654,23 +677,52 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     @objc private func becomeActive() {
+        // Scene activation can precede or follow UIApplication activation.
+        pictureInPictureController?.becameActive()
         guard suspendedInlineVideo else { return }
         suspendedInlineVideo = false
         guard mpv != nil, !keepsPlaybackInBackground else { return }
         metalLayer.nuvioPiPConsumesVideo = false
+        recoverInlineVideo()
+    }
+
+    func recoverInlineVideo() {
+        guard mpv != nil, !keepsPlaybackInBackground, !metalLayer.nuvioPiPConsumesVideo else { return }
         layoutMetalLayer()
         command("osd-overlay", args: ["1", "ass-events", ""], checkForErrors: false)
 
         // A decoder can survive the interruption without presenting another frame.
         // Recover only the video track, leaving audio, subtitles and timing intact.
-        // PiP may already be watching the next drawable to uncover inline video.
-        guard pictureInPictureController?.waitingForInlinePresentation != true,
-              isFileLoaded, !getFlag("pause"), !getFlag("eof-reached") else { return }
+        guard isFileLoaded, !getFlag("pause"), !getFlag("eof-reached") else { return }
+        observeInlinePlayback(checkSecondFrame: true)
+    }
+
+    // Probe one drawable periodically instead of attaching a callback to every frame.
+    private func checkVideoProgress() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard isPlayerPlaying, !isPlayerLoading, isFileLoaded, !keepsPlaybackInBackground,
+              !metalLayer.nuvioPiPConsumesVideo, UIApplication.shared.applicationState == .active else {
+            inlineRecoveryGeneration = nil
+            return
+        }
+        guard now >= nextVideoProbe, inlineRecoveryGeneration == nil,
+              !metalLayer.hasPresentationObserver else { return }
+        nextVideoProbe = now + 6
+        observeInlinePlayback(checkSecondFrame: false, periodic: true)
+    }
+
+    private func observeInlinePlayback(checkSecondFrame: Bool, periodic: Bool = false) {
+        let startPosition = positionMs
         let generation = metalLayer.observeNextPresentedDrawable { [weak self] _ in
-            self?.inlineRecoveryGeneration = nil
+            guard let self, self.inlineRecoveryGeneration != nil else { return }
+            self.inlineRecoveryGeneration = nil
+            // A single redraw of the frozen frame does not establish playback.
+            if checkSecondFrame, !self.metalLayer.nuvioPiPConsumesVideo {
+                self.observeInlinePlayback(checkSecondFrame: false)
+            }
         }
         inlineRecoveryGeneration = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (periodic ? 5.0 : 2.0)) { [weak self] in
             guard let self, self.inlineRecoveryGeneration == generation else { return }
             self.inlineRecoveryGeneration = nil
             guard self.mpv != nil, self.isFileLoaded,
@@ -679,7 +731,10 @@ final class MPVPlayerViewController: UIViewController {
                   UIApplication.shared.applicationState == .active,
                   !self.getFlag("pause"), !self.getFlag("eof-reached"),
                   !self.getFlag("seeking"), !self.getFlag("paused-for-cache"),
-                  let track = self.getString("vid"), track != "no" else { return }
+                  !periodic || self.positionMs > startPosition + 500,
+                  let track = self.getString("vid"), Int(track) != nil else { return }
+            self.nextVideoProbe = ProcessInfo.processInfo.systemUptime + 30
+            self.metalLayer.cancelPresentationObserver()
             self.setStringProperty("vid", "no")
             self.setStringProperty("vid", track)
         }
@@ -690,16 +745,22 @@ final class MPVPlayerViewController: UIViewController {
         suspendedInlineVideo = false
         guard mpv != nil else { return }
         if pictureInPictureController?.enteredBackground() == true { return }
+        let wasPlaying = isFileLoaded && !getFlag("pause") && !getFlag("eof-reached")
         pauseBackgroundPlayback()
+        resumeAfterBackground = wasPlaying
     }
 
     func pauseBackgroundPlayback() {
+        let interrupted = resumeAfterInterruption
         pausePlayback()
+        resumeAfterInterruption = interrupted
+        if backgroundVideoTrack == nil { backgroundVideoTrack = getString("vid") ?? "auto" }
         setStringProperty("vid", "no")
     }
 
     func restoreBackgroundVideo() {
-        setStringProperty("vid", "auto")
+        setStringProperty("vid", backgroundVideoTrack ?? "auto")
+        backgroundVideoTrack = nil
     }
 
     @objc private func enterForeground() {
@@ -707,7 +768,7 @@ final class MPVPlayerViewController: UIViewController {
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
         restoreBackgroundVideo()
-        playPlayback()
+        if resumeAfterBackground { playPlayback() }
     }
 
     // MARK: - Playback API
@@ -732,6 +793,11 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        resumeAfterBackground = false
+        resumeAfterInterruption = false
+        backgroundVideoTrack = nil
+        inlineRecoveryGeneration = nil
+        nextVideoProbe = ProcessInfo.processInfo.systemUptime + 6
         pendingLoadRequest = request
         attemptStartPendingLoad()
     }
@@ -811,6 +877,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func playPlayback() {
+        inlineRecoveryGeneration = nil
+        resumeAfterBackground = false
+        resumeAfterInterruption = false
         guard mpv != nil else { return }
         publishNowPlayingForPlaybackSession()
         setFlag("pause", false)
@@ -819,6 +888,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func pausePlayback() {
+        inlineRecoveryGeneration = nil
+        resumeAfterBackground = false
+        resumeAfterInterruption = false
         guard mpv != nil else { return }
         setFlag("pause", true)
         isPlayerPlaying = false
@@ -826,12 +898,14 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func seekToMs(_ ms: Int64) {
+        inlineRecoveryGeneration = nil
         guard mpv != nil else { return }
         let seconds = Double(ms) / 1000.0
         command("seek", args: [String(format: "%.3f", seconds), "absolute"])
     }
 
     func seekByMs(_ ms: Int64, exact: Bool = false) {
+        inlineRecoveryGeneration = nil
         guard mpv != nil else { return }
         let seconds = Double(ms) / 1000.0
         let seekMode = exact ? "relative+exact" : "relative"
@@ -1190,6 +1264,7 @@ final class MPVPlayerViewController: UIViewController {
         positionMs = Int64(max(position, 0) * 1000)
         bufferedMs = Int64(max(position + cached, 0) * 1000)
         currentSpeed = Float(speed > 0 ? speed : 1.0)
+        checkVideoProgress()
 
         let shouldPublishNowPlayingState = !isPlayerLoading || isPlayerPlaying || durationMs > 0 || positionMs > 0
         if shouldPublishNowPlayingState {
