@@ -92,19 +92,20 @@ data class MetaLink(
     val url: String,
 )
 
+@kotlinx.serialization.Serializable
 data class MetaVideo(
     val id: String,
     val title: String,
     val released: String? = null,
     val available: Boolean = true,
-    val thumbnail: String? = null,
-    val seasonPoster: String? = null,
+    @kotlinx.serialization.Transient val thumbnail: String? = null,
+    @kotlinx.serialization.Transient val seasonPoster: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
     val overview: String? = null,
     val runtime: Int? = null,
     val rating: Double? = null,
-    val streams: List<StreamItem> = emptyList(),
+    @kotlinx.serialization.Transient val streams: List<StreamItem> = emptyList(),
     /**
      * The episode on IMDb, when the addon numbers it its own way (anime catalogs restart each
      * season or count on past a thousand): its IMDb id, season and episode.

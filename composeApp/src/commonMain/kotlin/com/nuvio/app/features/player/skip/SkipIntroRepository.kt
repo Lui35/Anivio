@@ -4,12 +4,21 @@ import com.nuvio.app.features.anilist.AniListIds
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.tmdb.TmdbService
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
 object SkipIntroRepository {
 
-    private val cache = HashMap<String, List<SkipInterval>>()
+    private val cache = linkedMapOf<String, Pair<kotlin.time.TimeMark, List<SkipInterval>>>()
+
+    private fun cached(key: String): List<SkipInterval>? =
+        cache[key]?.takeIf { !it.first.hasPassedNow() }?.second
+
+    private fun remember(key: String, intervals: List<SkipInterval>) {
+        if (cache.size >= 256) cache.remove(cache.keys.first())
+        cache[key] = (kotlin.time.TimeSource.Monotonic.markNow() + 24.hours) to intervals
+    }
     private val animeSkipShowIdCache = HashMap<String, String>()
     private const val NO_ID = "__none__"
 
@@ -153,9 +162,9 @@ object SkipIntroRepository {
             resolveAnime = { source, id -> SimklIdResolver.resolveIds(source, id)?.imdb },
         ) ?: return emptyList()
         val cacheKey = "movie:$imdbId:$durationSeconds"
-        cache[cacheKey]?.let { return it }
+        cached(cacheKey)?.let { return it }
         return fetchImdbSegments(imdbId, null, null, durationSeconds)
-            .also { if (it.isNotEmpty()) cache[cacheKey] = it }
+            .also { if (it.isNotEmpty()) remember(cacheKey, it) }
     }
 
     suspend fun getSkipIntervals(
@@ -170,7 +179,7 @@ object SkipIntroRepository {
         if (requireSkipIntroEnabled && !settings.skipIntroEnabled) return@coroutineScope emptyList()
 
         val cacheKey = "$imdbId:$season:$episode:$durationSeconds"
-        cache[cacheKey]?.let { return@coroutineScope it }
+        cached(cacheKey)?.let { return@coroutineScope it }
 
         val introDbDeferred = async {
             fetchImdbSegments(imdbId, season, episode, durationSeconds)
@@ -201,7 +210,7 @@ object SkipIntroRepository {
             introDbDeferred.await(),
             aniSkipDeferred.await(),
             animeSkipDeferred.await(),
-        ).also { if (it.isNotEmpty()) cache[cacheKey] = it }
+        ).also { if (it.isNotEmpty()) remember(cacheKey, it) }
     }
 
     suspend fun getSkipIntervalsForMal(
@@ -287,7 +296,7 @@ object SkipIntroRepository {
         if (requireSkipIntroEnabled && !settings.skipIntroEnabled) return@coroutineScope emptyList()
 
         val cacheKey = "$source:$id:$episode:$imdbId:$imdbSeason:$imdbEpisode:$durationSeconds:$includeImdb"
-        cache[cacheKey]?.let { return@coroutineScope it }
+        cached(cacheKey)?.let { return@coroutineScope it }
 
         val directMalId = id.takeIf { source == "mal" }
         val directAniListId = id.takeIf { source == "anilist" }
@@ -341,7 +350,7 @@ object SkipIntroRepository {
         }
 
         return@coroutineScope mergeByPriority(introDb, aniSkipDeferred.await(), animeSkipDeferred.await())
-            .also { if (it.isNotEmpty()) cache[cacheKey] = it }
+            .also { if (it.isNotEmpty()) remember(cacheKey, it) }
     }
 
     private suspend fun fetchImdbSegments(

@@ -131,22 +131,36 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
-    LaunchedEffect(parentMetaType, parentMetaId) {
-        playerMeta = MetaDetailsRepository.peek(parentMetaType, parentMetaId)
-        playerMetaVideos = playerMeta?.videos.orEmpty()
-        if (playerMetaVideos.isEmpty()) {
-            MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
-                playerMeta = meta
-                playerMetaVideos = meta.videos
+    val seriesKey = "series:$profileId:$parentMetaType:$parentMetaId"
+    LaunchedEffect(seriesKey, networkCondition) {
+        val memory = MetaDetailsRepository.peek(parentMetaType, parentMetaId)
+        if (memory != null) playerMeta = memory
+        if (memory != null && memory.videos.isNotEmpty()) {
+            playerMetaVideos = memory.videos
+        } else {
+            if (playerMetaVideos.isEmpty()) {
+                val saved = EpisodeCache.read<List<MetaVideo>>(seriesKey, EpisodeCache.FALLBACK)
+                if (playerMetaVideos.isEmpty() && saved != null) playerMetaVideos = saved
+            }
+            if (!isNetworkOffline()) {
+                MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
+                    playerMeta = meta
+                    if (meta.videos.isNotEmpty()) playerMetaVideos = meta.videos
+                }
             }
         }
+    }
+
+    LaunchedEffect(seriesKey, playerMeta) {
+        val meta = matchingPlayerMeta() ?: return@LaunchedEffect
+        if (meta.videos.isNotEmpty()) EpisodeCache.write(seriesKey, meta.videos)
     }
 
     LaunchedEffect(metaUiState.meta, parentMetaType, parentMetaId) {
         val currentMeta = metaUiState.meta ?: return@LaunchedEffect
         if (isMetaMatchingParent(currentMeta, parentMetaType, parentMetaId)) {
             playerMeta = currentMeta
-            playerMetaVideos = currentMeta.videos
+            if (currentMeta.videos.isNotEmpty()) playerMetaVideos = currentMeta.videos
         }
     }
 
@@ -392,8 +406,10 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
-    LaunchedEffect(playbackSnapshot.isLoading, playerController, playerControllerSourceUrl, activeSourceUrl) {
-        if (!playbackSnapshot.isLoading) loadChaptersIfNeeded()
+    LaunchedEffect(activePlaybackKey, playbackSnapshotKey, playbackSnapshot.isLoading, playerController, playerControllerSourceUrl, activeSourceUrl) {
+        if (!playbackSnapshot.isLoading && playbackSnapshotKey == activePlaybackKey) {
+            loadChaptersIfNeeded()
+        }
     }
 
     LaunchedEffect(
@@ -716,9 +732,9 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         playerSettingsUiState.animeSkipClientId,
         networkCondition,
     ) {
-        skipIntervals = emptyList()
+        // Only a source change invalidates chapters. Network/settings changes retry the API.
         apiSkipIntervals = emptyList()
-        clearChapterSkipState()
+        recomputeMergedSkipIntervals()
         autoSkippedIntervals.clear()
         lastManualSkipSeekPositions = null
         activeSkipInterval = null
@@ -735,7 +751,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled && (isMovie || !playerSettingsUiState.showNextEpisodeAtOutro)) {
             return@LaunchedEffect
         }
-        if (isNetworkOffline()) return@LaunchedEffect
+        if (isMovie && isNetworkOffline()) return@LaunchedEffect
         val durationSeconds = withTimeoutOrNull(15_000L) {
             snapshotFlow { if (playbackSnapshotKey == activePlaybackKey) playbackSnapshot.durationMs else 0L }
                 .first { it > 0 && !isShortPlaceholderDuration(it) }
@@ -749,25 +765,39 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
         if (vid == null && parentMetaId.isBlank()) return@LaunchedEffect
 
-        launch {
-            // Bounded so a slow provider never stalls the player.
+        val key = markerKey(profileId, parentMetaId, season, episode, vid, playerSettingsUiState.animeSkipEnabled)
+        val saved = EpisodeCache.read<EpisodeMarkers>(key, EpisodeCache.FALLBACK)
+        if (saved != null && saved.matches(durationSeconds)) {
+            apiSkipIntervals = saved.intervals
+            recomputeMergedSkipIntervals()
+            if (saved.duration > 0 && EpisodeCache.read<EpisodeMarkers>(key) != null) return@LaunchedEffect
+        }
+        if (isNetworkOffline()) return@LaunchedEffect
+        // Retry transient failures while this episode is still active. A late duration
+        // or metadata update can also make the second lookup more accurate.
+        repeat(3) { attempt ->
+            if (attempt > 0) delay(2_000L * attempt)
+            val currentDuration = playbackSnapshot.durationMs.takeIf {
+                playbackSnapshotKey == activePlaybackKey && it > 0 && !isShortPlaceholderDuration(it)
+            }?.let { ((it + 500) / 1_000).toInt() } ?: durationSeconds
             val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
-                val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-                    ?: matchingPlayerMeta()
-                        ?.imdbId
-                        ?.takeIf { it.startsWith("tt") }
                 SkipIntroRepository.resolveEpisodeSkipIntervals(
                     videoId = vid,
                     parentMetaId = parentMetaId,
                     season = season,
                     episode = episode,
-                    imdbFromContent = imdbFromContent,
-                    durationSeconds = durationSeconds,
+                    imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
+                        ?: matchingPlayerMeta()?.imdbId?.takeIf { it.startsWith("tt") },
+                    durationSeconds = currentDuration,
                     requireSkipIntroEnabled = false,
                 )
             }
-            apiSkipIntervals = intervals ?: return@launch
-            recomputeMergedSkipIntervals()
+            if (!intervals.isNullOrEmpty()) {
+                apiSkipIntervals = intervals
+                recomputeMergedSkipIntervals()
+                EpisodeCache.write(key, EpisodeMarkers(currentDuration, intervals))
+                return@LaunchedEffect
+            }
         }
     }
 
@@ -962,6 +992,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                 continue
             }
             val directNumber = candidate.animeEpisodeNumber(parentMetaId)
+            val classificationKey = "classification:$profileId:$parentMetaId:${candidate.id}"
             val status = if (directNumber != null) {
                 val page = animeEpisodePage(directNumber)
                 val pageMap = directPages.getOrPut(page) {
@@ -985,17 +1016,48 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     val pageMap = malPages.getOrPut(malId to page) {
                         AnimeFillerRepository.lookupByMalId(malId, page)
                     }
-                    pageMap[mappedEp]
+                    pageMap[mappedEp]?.also { EpisodeCache.write(classificationKey, it) }
                 } else null
             } else null
 
-            if (status != null) {
-                lookedUpByVideoId[candidate.id] = status
-            }
+            val resolvedStatus = status ?: if (directNumber == null) {
+                EpisodeCache.read<AnimeEpisodeClassification>(classificationKey, EpisodeCache.FALLBACK)
+            } else null
+            if (resolvedStatus != null) lookedUpByVideoId[candidate.id] = resolvedStatus
             if (candidate.status().isFiller(includeRecap) != true) break
         }
 
         publishNextEpisode()
+    }
+
+    // Follow the resolved target (including shuffle and filler skips), not episode + 1.
+    LaunchedEffect(activePlaybackKey, nextEpisodeInfo, networkCondition,
+        playerSettingsUiState.skipIntroEnabled, playerSettingsUiState.showNextEpisodeAtOutro,
+        playerSettingsUiState.animeSkipEnabled, playerSettingsUiState.animeSkipClientId) {
+        val next = nextEpisodeInfo?.takeIf { it.hasAired } ?: return@LaunchedEffect
+        if (isNetworkOffline()) return@LaunchedEffect
+        snapshotFlow { playbackSnapshot.isPlaying && !playbackSnapshot.isLoading && playbackSnapshotKey == activePlaybackKey }
+            .first { it }
+        delay(5_000L)
+        val key = markerKey(profileId, parentMetaId, next.season, next.episode, next.videoId, playerSettingsUiState.animeSkipEnabled)
+        if (playerSettingsUiState.skipIntroEnabled || playerSettingsUiState.showNextEpisodeAtOutro) {
+            launch {
+                if (EpisodeCache.read<EpisodeMarkers>(key) != null) return@launch
+                val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
+                    SkipIntroRepository.resolveEpisodeSkipIntervals(
+                        videoId = next.videoId, parentMetaId = parentMetaId, season = next.season,
+                        episode = next.episode, imdbFromContent = matchingPlayerMeta()?.imdbId,
+                        requireSkipIntroEnabled = false,
+                    )
+                }
+                if (!intervals.isNullOrEmpty()) EpisodeCache.write(key, EpisodeMarkers(0, intervals))
+            }
+        }
+        val candidate = playerMetaVideos.firstOrNull { it.id == next.videoId } ?: return@LaunchedEffect
+        val number = candidate.animeEpisodeNumber(parentMetaId) ?: return@LaunchedEffect
+        if (candidate.needsClassification(metaScreenSettingsUiState.includeRecapAsFiller)) {
+            AnimeFillerRepository.lookup(parentMetaId, animeEpisodePage(number))
+        }
     }
 
     LaunchedEffect(playbackSnapshot.isEnded) {

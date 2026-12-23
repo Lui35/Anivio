@@ -112,7 +112,7 @@ data class PlayerSettingsUiState(
     val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
     val showNextEpisodeAtOutro: Boolean = true,
     val nextEpisodeFillerMode: NextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP,
-    val preloadNextEpisodeSources: Boolean = false,
+    val preloadNextEpisodeSources: Boolean = true,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
     val useLibass: Boolean = true,
@@ -236,7 +236,7 @@ object PlayerSettingsRepository {
     private var nextEpisodeThresholdMinutesBeforeEnd = 2f
     private var showNextEpisodeAtOutro = true
     private var nextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP
-    private var preloadNextEpisodeSources = false
+    private var preloadNextEpisodeSources = true
     private var stillWatchingEnabled = false
     private var stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
     private var useLibass = true
@@ -348,7 +348,7 @@ object PlayerSettingsRepository {
         nextEpisodeThresholdMinutesBeforeEnd = 2f
         showNextEpisodeAtOutro = true
         nextEpisodeFillerMode = NextEpisodeFillerMode.SKIP_ON_TAP
-        preloadNextEpisodeSources = false
+        preloadNextEpisodeSources = true
         stillWatchingEnabled = false
         stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
         useLibass = true
@@ -535,7 +535,7 @@ object PlayerSettingsRepository {
         nextEpisodeFillerMode = PlayerSettingsStorage.loadNextEpisodeFillerMode()
             ?.let { runCatching { NextEpisodeFillerMode.valueOf(it) }.getOrNull() }
             ?: NextEpisodeFillerMode.SKIP_ON_TAP
-        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
+        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: true
         stillWatchingEnabled = PlayerSettingsStorage.loadStillWatchingEnabled() ?: false
         stillWatchingEpisodeThreshold = (
             PlayerSettingsStorage.loadStillWatchingEpisodeThreshold() ?: DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD

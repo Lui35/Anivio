@@ -3,6 +3,7 @@ package com.nuvio.app.features.player.skip
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Serializable
 data class SkipInterval(
     val startTime: Double,
     val endTime: Double,

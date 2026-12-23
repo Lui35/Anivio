@@ -775,8 +775,11 @@ private fun EpisodeHorizontalRow(
             }.toSet()
         }.collectLatest { visiblePages ->
             for (page in visiblePages - loadedPages) {
-                fillerStatuses += AnimeFillerRepository.lookup(parentMetaId, page)
-                loadedPages += page
+                val statuses = AnimeFillerRepository.lookup(parentMetaId, page)
+                if (statuses.isNotEmpty()) {
+                    fillerStatuses += statuses
+                    loadedPages += page
+                }
             }
         }
     }
