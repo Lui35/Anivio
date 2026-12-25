@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.20",
+          "buildVersion": "184",
+          "date": "2026-12-25T15:29:04Z",
+          "localizedDescription": "- [feat: Add-on/Full Backup Bundles, Anivio PC Web App, Skip APIs & LAN Handoff (#3)](https://github.com/Lui35/Anivio/pull/3) @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.20/Anivio-1.0.20.ipa",
+          "size": 86285696,
+          "sha256": "19b23ab06dc9d44a1846cd149f2994617466007ecf1492b2429d84e7ca682329",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.19",
           "buildVersion": "183",
           "date": "2026-12-23T10:57:13Z",
