@@ -2215,6 +2215,7 @@
     es.addEventListener("handoff", (e) => {
       try {
         const h = JSON.parse(e.data);
+        if (window.anivioDesktop?.bringToFront) window.anivioDesktop.bringToFront();
         toast(`Continue on PC: ${h.title || "Episode"} @ ${fmtTime(h.positionMs || 0)}`);
         if (h.streamUrl) {
           startWebPlayer(

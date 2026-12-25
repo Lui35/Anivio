@@ -1491,11 +1491,12 @@ function revoke(id) {{
                     except Exception as exc:
                         handoff["mpvError"] = str(exc)
                 else:
-                    # Open the PC web app on the local desktop so the handoff plays immediately
-                    try:
-                        webbrowser.open(f"http://127.0.0.1:{port}/app?handoff={handoff['handoffId']}")
-                    except Exception:
-                        pass
+                    # Only launch a new browser tab if no Anivio Desktop/web client is already connected over SSE!
+                    if not bus.has_subscribers():
+                        try:
+                            webbrowser.open(f"http://127.0.0.1:{port}/app?handoff={handoff['handoffId']}")
+                        except Exception:
+                            pass
                 self._send_json(200, {"ok": True, "handoff": handoff, "target": target, "launchedMpv": launched_mpv})
                 return
 

@@ -188,6 +188,10 @@ class EventBus:
             if q in self._subs:
                 self._subs.remove(q)
 
+    def has_subscribers(self) -> bool:
+        with self._lock:
+            return len(self._subs) > 0
+
     def publish(self, event_type: str, payload: dict[str, Any]) -> None:
         msg = f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
         with self._lock:

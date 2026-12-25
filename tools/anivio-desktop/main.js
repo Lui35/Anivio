@@ -238,15 +238,28 @@ function getTargetBounds() {
   return mainWin.getContentBounds();
 }
 
+let syncTimer = null;
+let mpvGeomTimer = null;
+
 function syncOverlayBounds() {
   if (!mainWin || mainWin.isDestroyed()) return;
-  const bounds = getTargetBounds();
-  if (hudWin && !hudWin.isDestroyed()) {
-    hudWin.setBounds(bounds);
-  }
-  if (mpv.socket && !mpv.socket.destroyed && !isPlayerFullscreen) {
-    mpvSend(["set_property", "geometry", `${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`]);
-  }
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    const bounds = getTargetBounds();
+    if (hudWin && !hudWin.isDestroyed()) {
+      hudWin.setBounds(bounds);
+    }
+  }, 16);
+
+  clearTimeout(mpvGeomTimer);
+  mpvGeomTimer = setTimeout(() => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (mpv.socket && !mpv.socket.destroyed && !isPlayerFullscreen) {
+      const b = getTargetBounds();
+      mpvSend(["set_property", "geometry", `${b.width}x${b.height}+${b.x}+${b.y}`]);
+    }
+  }, 60);
 }
 
 async function setPlayerFullscreen(next) {
@@ -323,6 +336,9 @@ function connectMpvIpc(pipeName) {
           } catch {}
         }
       });
+      const b = getTargetBounds();
+      mpvSend(["set_property", "geometry", `${b.width}x${b.height}+${b.x}+${b.y}`]);
+      if (isPlayerFullscreen) mpvSend(["set_property", "fullscreen", "yes"]);
       syncOverlayBounds();
       if (hudWin && !hudWin.isDestroyed()) {
         hudWin.setAlwaysOnTop(true, "screen-saver");
@@ -659,6 +675,13 @@ function createMainWindow() {
 // IPC Handlers
 ipcMain.handle("anivio:play", async (_, payload) => openEmbeddedPlayer(payload));
 ipcMain.handle("anivio:close-player", async () => { await closeEmbeddedPlayer(true); return { ok: true }; });
+ipcMain.handle("anivio:bring-to-front", () => {
+  if (!mainWin || mainWin.isDestroyed()) return false;
+  if (mainWin.isMinimized()) mainWin.restore();
+  mainWin.show();
+  mainWin.focus();
+  return true;
+});
 ipcMain.handle("anivio:toggle-fullscreen", async () => {
   if (!mainWin) return false;
   if (hudWin && !hudWin.isDestroyed()) return setPlayerFullscreen(!isPlayerFullscreen);
@@ -703,6 +726,20 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
     case "setSubTrack":
       await mpvSend(["set_property", "sid", args.id === null ? "no" : args.id]);
       break;
+    case "setAspect": {
+      const m = args.mode || "fit";
+      if (m === "zoom") {
+        await mpvSend(["set_property", "keepaspect", "yes"]);
+        await mpvSend(["set_property", "panscan", 1.0]);
+      } else if (m === "stretch") {
+        await mpvSend(["set_property", "keepaspect", "no"]);
+        await mpvSend(["set_property", "panscan", 0.0]);
+      } else {
+        await mpvSend(["set_property", "keepaspect", "yes"]);
+        await mpvSend(["set_property", "panscan", 0.0]);
+      }
+      break;
+    }
     case "addExternalSub": {
       try {
         const localPath = await downloadExternalSub(args.url);
