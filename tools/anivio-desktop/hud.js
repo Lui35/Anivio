@@ -448,7 +448,7 @@
     syncState = "idle";
     syncErrorMsg = "";
     subBusy = false;
-    selectedLang = null;
+    selectedLang = cfg.preferredSubLang && cfg.preferredSubLang !== "off" ? langName(cfg.preferredSubLang) : null;
     currentSubDelay = 0;
     lastSubModalSig = "";
     lastAudioSig = "";
@@ -480,6 +480,32 @@
     $("#nextBtn").classList.toggle("hidden", !cfg.hasNext);
     renderA4kPill();
     wake();
+  });
+
+  window.anivioHud.onAutoSub?.((info) => {
+    if (!info?.url) return;
+    selectedExternalUrl = info.url;
+    if (info.lang) selectedLang = langName(info.lang);
+    if (info.phase === "syncing" || info.phase === "loading") {
+      syncState = info.phase;
+      setSyncMsg(info.phase === "syncing" ? "⟳ Auto-loading & syncing default subtitle…" : "Loading default subtitle…", "busy");
+    } else if (info.phase === "synced" && info.res) {
+      syncedUrl = info.url;
+      syncState = "synced";
+      syncOffsetSec = info.res.offsetSec;
+      currentSubDelay = info.res.offsetSec;
+      $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
+      setSyncMsg(formatSyncSuccess(info.res));
+    } else if (info.phase === "off") {
+      syncState = "off";
+      setSyncMsg("Loaded default subtitle · Auto-sync is off", "muted");
+    } else if (info.phase === "failed") {
+      syncState = "failed";
+      syncErrorMsg = info.error || "Could not find a confident timing match.";
+      setSyncMsg(`⚠ Loaded default subtitle · Auto-sync failed: ${syncErrorMsg}`, "warn");
+    }
+    lastSubModalSig = "";
+    if (subsOpen) renderSubsModal();
   });
 
   window.anivioHud.onState((st) => {

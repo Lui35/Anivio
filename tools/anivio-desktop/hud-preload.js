@@ -12,4 +12,9 @@ contextBridge.exposeInMainWorld("anivioHud", {
     ipcRenderer.on("hud:state", handler);
     return () => ipcRenderer.removeListener("hud:state", handler);
   },
+  onAutoSub: (cb) => {
+    const handler = (_, info) => cb(info);
+    ipcRenderer.on("hud:auto-sub", handler);
+    return () => ipcRenderer.removeListener("hud:auto-sub", handler);
+  },
 });

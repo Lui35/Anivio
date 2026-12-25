@@ -127,6 +127,8 @@ let mpv = {
     position: 0,
     duration: 0,
     paused: false,
+    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
+    preferredSubLang: payload.preferredSubLang || "eng",
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
     speed: 1,
@@ -355,6 +357,147 @@ async function applySubStyleToMpv(style) {
   ]);
 }
 
+function normSubLangCode(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/_/g, "-").split("-")[0];
+  const m = {
+    en: "eng", eng: "eng", english: "eng",
+    ar: "ara", ara: "ara", arb: "ara", arabic: "ara", "عربي": "ara", "العربية": "ara",
+    ja: "jpn", jpn: "jpn", japanese: "jpn",
+    es: "spa", spa: "spa", spanish: "spa",
+    fr: "fre", fre: "fre", fra: "fre", french: "fre",
+    de: "ger", ger: "ger", deu: "ger", german: "ger",
+    pt: "por", por: "por", pob: "por", portuguese: "por",
+    it: "ita", ita: "ita", italian: "ita",
+    ru: "rus", rus: "rus", russian: "rus",
+    ko: "kor", kor: "kor", korean: "kor",
+    tr: "tur", tur: "tur", turkish: "tur",
+    zh: "zho", zho: "zho", chi: "zho", chinese: "zho",
+    off: "off", none: "off",
+  };
+  return m[s] || s;
+}
+
+function expandSlangList(pref) {
+  const c = normSubLangCode(pref);
+  const map = {
+    ara: "ara,ar,arb,arabic",
+    eng: "eng,en,english",
+    jpn: "jpn,ja,japanese",
+    spa: "spa,es,spanish",
+    fre: "fre,fra,fr,french",
+    ger: "ger,deu,de,german",
+    por: "por,pob,pt,portuguese",
+    ita: "ita,it,italian",
+    rus: "rus,ru,russian",
+    kor: "kor,ko,korean",
+    tur: "tur,tr,turkish",
+    zho: "zho,chi,zh,chinese",
+  };
+  return map[c] || c || "eng,en";
+}
+
+async function autoLoadPreferredSubtitle(payload) {
+  const prefCode = normSubLangCode(payload?.preferredSubLang || "eng");
+  if (!prefCode || prefCode === "off") return;
+
+  // Wait briefly for MPV to populate embedded track-list
+  let tracks = [];
+  for (let i = 0; i < 8; i++) {
+    if (!mpv.socket || mpv.socket.destroyed || mpv.meta !== payload) return;
+    tracks = await refreshMpvTracks();
+    if (tracks.some((t) => t.type === "sub")) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!mpv.socket || mpv.socket.destroyed || mpv.meta !== payload) return;
+
+  const embSubs = tracks.filter((t) => t.type === "sub" && !t.external);
+  const matchingEmb = embSubs
+    .filter((t) => normSubLangCode(t.lang) === prefCode)
+    .sort((a, b) => {
+      const aSign = /forced|sign|song/i.test(a.title || "") ? 1 : 0;
+      const bSign = /forced|sign|song/i.test(b.title || "") ? 1 : 0;
+      return aSign - bSign;
+    });
+
+  if (matchingEmb.length > 0) {
+    await mpvSend(["set_property", "sid", matchingEmb[0].id]);
+    mpv.state.sid = matchingEmb[0].id;
+    mpv.lastSid = matchingEmb[0].id;
+    return;
+  }
+
+  // No embedded subtitle matches preferredSubLang -> automatically load & auto-sync best matching add-on sub!
+  const extSubs = Array.isArray(payload.externalSubs) ? payload.externalSubs : [];
+  const match = extSubs.find(
+    (s) => normSubLangCode(s.lang) === prefCode || normSubLangCode(s.langLabel) === prefCode
+  );
+  if (!match) return;
+
+  logLine(`Auto-loading default add-on subtitle (${prefCode}): ${match.label}`);
+  if (hudWin && !hudWin.isDestroyed()) {
+    hudWin.webContents.send("hud:auto-sub", {
+      url: match.url,
+      lang: match.langLabel || match.lang || prefCode,
+      phase: payload.autoSyncSubs !== false ? "syncing" : "loading",
+    });
+  }
+
+  try {
+    const localPath = await downloadExternalSub(match.url);
+    if (!mpv.socket || mpv.socket.destroyed || mpv.meta !== payload) return;
+    const addRes = await mpvSend(["sub-add", localPath, "select", String(match.label || "Addon Sub"), String(match.lang || prefCode)]);
+    if (!addRes || addRes.error !== "success") return;
+    await refreshMpvTracks();
+    const newSid = await mpvGetProp("sid");
+    if (newSid !== undefined && newSid !== false) {
+      mpv.state.sid = newSid;
+      mpv.lastSid = newSid;
+      mpv.addedExtTrackByUrl.set(match.url, newSid);
+    }
+
+    if (payload.autoSyncSubs === false) {
+      if (hudWin && !hudWin.isDestroyed()) {
+        hudWin.webContents.send("hud:auto-sub", {
+          url: match.url,
+          lang: match.langLabel || match.lang || prefCode,
+          phase: "off",
+        });
+      }
+      return;
+    }
+
+    const refIdx = findBestRefSubStreamIndex(mpv.state.tracks);
+    const res = await postJsonResult("/api/subs/autosync", {
+      streamUrl: payload.streamUrl,
+      subtitleUrl: match.url,
+      headers: payload.headers || {},
+      subStreamIndex: refIdx >= 0 ? refIdx : -1,
+    });
+    if (!mpv.socket || mpv.socket.destroyed || mpv.meta !== payload) return;
+    if (res.ok && typeof res.offsetSec === "number") {
+      await mpvSend(["set_property", "sub-delay", res.offsetSec]);
+      mpv.state.subDelay = Math.round(res.offsetSec * 100) / 100;
+      if (hudWin && !hudWin.isDestroyed()) {
+        hudWin.webContents.send("hud:auto-sub", {
+          url: match.url,
+          lang: match.langLabel || match.lang || prefCode,
+          phase: "synced",
+          res,
+        });
+      }
+    } else if (hudWin && !hudWin.isDestroyed()) {
+      hudWin.webContents.send("hud:auto-sub", {
+        url: match.url,
+        lang: match.langLabel || match.lang || prefCode,
+        phase: "failed",
+        error: res.error || "No confident timing match found.",
+      });
+    }
+  } catch (err) {
+    logLine(`Auto-load add-on subtitle failed: ${err.message}`);
+  }
+}
+
 function connectMpvIpc(pipeName) {
   let attempts = 0;
   const tryConnect = () => {
@@ -392,6 +535,9 @@ function connectMpvIpc(pipeName) {
         hudWin.focus();
       }
       startMpvPolling();
+      if (mpv.meta) {
+        autoLoadPreferredSubtitle(mpv.meta);
+      }
     });
     sock.on("error", () => {
       sock.destroy();
@@ -568,6 +714,10 @@ async function openEmbeddedPlayer(payload) {
   if (!mainWin || mainWin.isDestroyed()) return { ok: false, error: "No window" };
 
   desktopPrefs = loadDesktopPrefs();
+  if (payload.subStyle && typeof payload.subStyle === "object") {
+    const mergedStyle = { ...DEFAULT_SUB_STYLE, ...payload.subStyle };
+    desktopPrefs = saveDesktopPrefs({ subStyle: mergedStyle });
+  }
   const startFs = mainWin.isFullScreen();
   isPlayerFullscreen = startFs;
   const bounds = getTargetBounds();
@@ -604,9 +754,9 @@ async function openEmbeddedPlayer(payload) {
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
     "--sub-codepage=auto",
-    ...(String(payload.preferredSubLang || "eng").toLowerCase() === "off"
+    ...(normSubLangCode(payload.preferredSubLang || "eng") === "off"
       ? ["--sid=no"]
-      : [`--slang=${payload.preferredSubLang || "eng"},eng,en,ara,ar`]),
+      : [`--slang=${expandSlangList(payload.preferredSubLang || "eng")}`]),
     `--alang=${(payload.preferredAudio || ["jpn", "ja", "eng"]).join(",")}`,
     `--speed=${Number(payload.playbackSpeed || 1)}`,
   ];
@@ -640,6 +790,8 @@ async function openEmbeddedPlayer(payload) {
     position: Number(payload.startSeconds || 0),
     duration: 0,
     paused: false,
+    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
+    preferredSubLang: payload.preferredSubLang || "eng",
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
     speed: Number(payload.playbackSpeed || 1),
@@ -695,6 +847,8 @@ async function openEmbeddedPlayer(payload) {
     anime4kEnabled: a4kOn,
     anime4kPreset: preset,
     playbackSpeed: Number(payload.playbackSpeed || 1),
+    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
+    preferredSubLang: payload.preferredSubLang || "eng",
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
     subStyle: desktopPrefs.subStyle || DEFAULT_SUB_STYLE,
@@ -953,12 +1107,14 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       const next = { ...DEFAULT_SUB_STYLE, ...(desktopPrefs.subStyle || {}), ...(args.style || {}) };
       desktopPrefs = saveDesktopPrefs({ subStyle: next });
       await applySubStyleToMpv(next);
+      postJson("/api/settings", { subStyle: next });
       return { ok: true, style: next };
     }
     case "resetSubStyle": {
       const next = { ...DEFAULT_SUB_STYLE };
       desktopPrefs = saveDesktopPrefs({ subStyle: next });
       await applySubStyleToMpv(next);
+      postJson("/api/settings", { subStyle: next });
       return { ok: true, style: next };
     }
     case "setSubScale": {

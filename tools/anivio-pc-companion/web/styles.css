@@ -1038,6 +1038,74 @@ body[data-card-depth="true"] .ep-card {
   accent-color: var(--primary);
 }
 
+/* Subtitle Appearance Studio (Live Preview in Settings) */
+.sub-preview-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: radial-gradient(circle at 30% 25%, #2a3140 0%, #101319 55%, #07080a 100%);
+  border: 1px solid var(--outline-strong);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.sub-preview-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+  filter: saturate(1.05);
+}
+.sub-preview-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.12) 55%, rgba(0,0,0,0.72) 100%);
+}
+.sub-preview-lang-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  z-index: 2;
+}
+.sub-preview-text {
+  position: relative;
+  z-index: 2;
+  max-width: 86%;
+  text-align: center;
+  line-height: 1.38;
+  padding: 2px 10px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  transition: all 0.08s ease;
+}
+.style-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.ctrl-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ctrl-col select, .ctrl-col input[type="color"] {
+  background: var(--surface-2, #1c1c20);
+  color: var(--text);
+  border: 1px solid var(--outline-strong);
+  border-radius: 10px;
+  padding: 8px 10px;
+  height: 38px;
+  font-family: inherit;
+}
+
 .skip-btn:hover .skip-provider {
   background: rgba(0, 0, 0, 0.2);
   color: inherit;

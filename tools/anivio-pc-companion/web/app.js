@@ -43,6 +43,19 @@
       preferredAudio: ["jpn", "ja", "eng"],
       preferredSubLang: "eng",
       autoSyncSubs: true,
+      subStyle: {
+        font: "Inter",
+        fontSize: 52,
+        bold: false,
+        color: "#FFFFFF",
+        bgEnabled: false,
+        bgColor: "#000000",
+        bgOpacity: 0.65,
+        outlineColor: "#000000",
+        outlineWidth: 2.5,
+        shadowOffset: 1.5,
+        marginY: 42,
+      },
       autoSkipIntro: false,
       autoSkipOutro: false,
       autoSkipRecap: false,
@@ -973,6 +986,7 @@
         preferredSubLang: state.settings.preferredSubLang || "eng",
         autoSyncSubs: Boolean(state.settings.autoSyncSubs),
         subScale: Number(state.settings.subScale || 1),
+        subStyle: state.settings.subStyle || null,
         playbackSpeed: Number(state.settings.playbackSpeed || 1),
         externalSubs,
         skipIntervals,
@@ -1854,20 +1868,158 @@
     `;
   }
 
+  const DEFAULT_SUB_STYLE = {
+    font: "Inter",
+    fontSize: 52,
+    bold: false,
+    color: "#FFFFFF",
+    bgEnabled: false,
+    bgColor: "#000000",
+    bgOpacity: 0.65,
+    outlineColor: "#000000",
+    outlineWidth: 2.5,
+    shadowOffset: 1.5,
+    marginY: 42,
+  };
+
+  let subPreviewLang = "ara";
+
+  function hexToRgba(hex, alpha = 1) {
+    const clean = String(hex || "#000000").replace("#", "").padEnd(6, "0").slice(0, 6);
+    const r = parseInt(clean.slice(0, 2), 16) || 0;
+    const g = parseInt(clean.slice(2, 4), 16) || 0;
+    const b = parseInt(clean.slice(4, 6), 16) || 0;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function applySubPreviewStyles(st) {
+    const el = $("#subPreviewText");
+    if (!el) return;
+    const s = { ...DEFAULT_SUB_STYLE, ...(st || {}) };
+    const isAr = subPreviewLang === "ara";
+    el.dir = isAr ? "rtl" : "ltr";
+    el.textContent = isAr
+      ? "مرحباً بكم في نادي الثور الأسود!\nلن تتوقف معركتنا اليوم."
+      : "Welcome to the Black Bulls!\nOur battle doesn't end today.";
+    // Scale MPV fontSize (52 at 720p ref) neatly to the preview stage
+    const stageW = el.parentElement?.clientWidth || 680;
+    const scaledPx = Math.max(12, Math.round((Number(s.fontSize || 52) / 1280) * stageW * 1.15));
+    const outlineW = Number(s.outlineWidth ?? 2.5) * 0.65;
+    const shadow = Number(s.shadowOffset ?? 1.5) * 0.9;
+    el.style.fontFamily = `"${s.font || "Inter"}", "Segoe UI", Arial, sans-serif`;
+    el.style.fontSize = `${scaledPx}px`;
+    el.style.fontWeight = s.bold ? "700" : "500";
+    el.style.color = s.color || "#FFFFFF";
+    el.style.marginBottom = `${Math.round(Number(s.marginY ?? 42) * (stageW / 1280) * 0.9)}px`;
+    el.style.background = s.bgEnabled ? hexToRgba(s.bgColor || "#000000", Number(s.bgOpacity ?? 0.65)) : "transparent";
+    el.style.padding = s.bgEnabled ? "5px 14px" : "2px 8px";
+    const oc = s.outlineColor || "#000000";
+    const shadows = [];
+    if (outlineW > 0.05) {
+      const o = outlineW.toFixed(1);
+      shadows.push(`-${o}px -${o}px 0 ${oc}`, `${o}px -${o}px 0 ${oc}`, `-${o}px ${o}px 0 ${oc}`, `${o}px ${o}px 0 ${oc}`);
+    }
+    if (shadow > 0.05) {
+      shadows.push(`${shadow.toFixed(1)}px ${shadow.toFixed(1)}px ${(shadow * 1.4).toFixed(1)}px rgba(0,0,0,0.85)`);
+    }
+    el.style.textShadow = shadows.length ? shadows.join(", ") : "none";
+  }
+
   function renderSubtitlesSettingsPage() {
     const s = state.settings;
+    const st = { ...DEFAULT_SUB_STYLE, ...(s.subStyle || {}) };
+    if (subPreviewLang === "ara" && (s.preferredSubLang || "eng") === "eng") {
+      subPreviewLang = "eng";
+    }
+    const sampleBg = state.heroItems?.[0]?.background || state.catalogSections?.[0]?.items?.[0]?.background || "";
     return `
-      <div class="page-pad" style="max-width:760px">
+      <div class="page-pad" style="max-width:820px">
         <div class="row-flex">
           <button class="circle-btn" data-sub="root">←</button>
           <h1 class="page-title">Subtitles &amp; Auto-Sync</h1>
         </div>
+
+        <div class="live-preview-box">
+          <div class="row-flex" style="justify-content:space-between;align-items:center">
+            <div class="preview-label">Live Subtitle Appearance Preview</div>
+            <button class="chip" id="setSubStyleResetBtn">Reset Style</button>
+          </div>
+          <div class="sub-preview-stage" id="subPreviewStage">
+            ${sampleBg ? `<img class="sub-preview-bg" src="${esc(sampleBg)}" alt="" />` : ""}
+            <div class="sub-preview-scrim"></div>
+            <div class="sub-preview-lang-bar">
+              <button class="chip ${subPreviewLang === "eng" ? "active" : ""}" data-sub-prev-lang="eng">English</button>
+              <button class="chip ${subPreviewLang === "ara" ? "active" : ""}" data-sub-prev-lang="ara">العربية</button>
+            </div>
+            <div class="sub-preview-text" id="subPreviewText"></div>
+          </div>
+        </div>
+
         <div class="nuvio-group">
           <div class="nuvio-row">
             <div><strong>Auto Sync Add-on Subtitles</strong><div class="muted small">Automatically align timing whenever you select an add-on subtitle</div></div>
             <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs !== false ? "checked" : ""} /><span class="slider"></span></label>
           </div>
         </div>
+
+        <div class="nuvio-card">
+          <strong>Font &amp; Text</strong>
+          <div class="style-grid-2">
+            <label class="ctrl-col">
+              <span>Font Family</span>
+              <select id="setStFont">
+                ${["Inter", "Segoe UI", "Cairo", "Arial", "Tahoma", "Trebuchet MS", "Roboto", "Verdana", "Georgia"].map((f) => `<option value="${f}" ${(st.font || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}
+              </select>
+            </label>
+            <label class="ctrl-col">
+              <span>Text Color</span>
+              <input type="color" id="setStColor" value="${esc(st.color || "#FFFFFF")}" />
+            </label>
+          </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Font Size</span><strong id="setStFontSizeVal">${st.fontSize}px</strong></div>
+            <div class="range-row"><input type="range" id="setStFontSize" min="24" max="90" step="2" value="${st.fontSize}" /></div>
+          </div>
+          <div class="nuvio-row" style="padding:4px 0 0;border:0">
+            <div><strong>Bold Text</strong><div class="muted small">Heavier weight for easier readability</div></div>
+            <label class="switch"><input type="checkbox" id="setStBold" ${st.bold ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="nuvio-card">
+          <strong>Background, Outline &amp; Position</strong>
+          <div class="nuvio-row" style="padding:0 0 6px;border:0">
+            <div><strong>Background Box</strong><div class="muted small">Solid translucent box behind subtitle lines</div></div>
+            <label class="switch"><input type="checkbox" id="setStBgEnabled" ${st.bgEnabled ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="style-grid-2">
+            <label class="ctrl-col">
+              <span>Box Color</span>
+              <input type="color" id="setStBgColor" value="${esc(st.bgColor || "#000000")}" />
+            </label>
+            <label class="ctrl-col">
+              <span>Outline Color</span>
+              <input type="color" id="setStOutlineColor" value="${esc(st.outlineColor || "#000000")}" />
+            </label>
+          </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Box Opacity</span><strong id="setStBgOpVal">${Math.round((st.bgOpacity ?? 0.65) * 100)}%</strong></div>
+            <div class="range-row"><input type="range" id="setStBgOpacity" min="0.1" max="1" step="0.05" value="${st.bgOpacity ?? 0.65}" /></div>
+          </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Outline Width</span><strong id="setStOutWVal">${st.outlineWidth ?? 2.5}</strong></div>
+            <div class="range-row"><input type="range" id="setStOutlineWidth" min="0" max="8" step="0.5" value="${st.outlineWidth ?? 2.5}" /></div>
+          </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Drop Shadow</span><strong id="setStShadowVal">${st.shadowOffset ?? 1.5}</strong></div>
+            <div class="range-row"><input type="range" id="setStShadow" min="0" max="6" step="0.5" value="${st.shadowOffset ?? 1.5}" /></div>
+          </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Bottom Offset</span><strong id="setStMarginYVal">${st.marginY ?? 42}px</strong></div>
+            <div class="range-row"><input type="range" id="setStMarginY" min="0" max="160" step="4" value="${st.marginY ?? 42}" /></div>
+          </div>
+        </div>
+
         <div class="nuvio-card">
           <strong>3-Tier Sync Engine (matches Anivio Mobile)</strong>
           <div class="muted small" style="line-height:1.6">
@@ -2414,6 +2566,65 @@
       }, "Anime4K settings saved!");
       updateHeader();
     };
+
+    // Subtitle Appearance Studio (live preview + debounced save synced with player HUD)
+    if ($("#subPreviewText")) {
+      let subSaveTimer = null;
+      const patchSubStyle = (patch) => {
+        const next = { ...DEFAULT_SUB_STYLE, ...(state.settings.subStyle || {}), ...patch };
+        state.settings.subStyle = next;
+        applySubPreviewStyles(next);
+        clearTimeout(subSaveTimer);
+        subSaveTimer = setTimeout(() => {
+          api("/api/settings", { method: "POST", body: JSON.stringify({ subStyle: next }) }).catch(() => {});
+        }, 120);
+      };
+      applySubPreviewStyles(state.settings.subStyle);
+      viewport.querySelectorAll("[data-sub-prev-lang]").forEach((b) => {
+        b.onclick = () => {
+          subPreviewLang = b.dataset.subPrevLang;
+          viewport.querySelectorAll("[data-sub-prev-lang]").forEach((x) => x.classList.toggle("active", x === b));
+          applySubPreviewStyles(state.settings.subStyle);
+        };
+      });
+      bindInstant("#setStFont", () => patchSubStyle({ font: $("#setStFont").value }));
+      bindInstant("#setStBold", () => patchSubStyle({ bold: $("#setStBold").checked }));
+      bindInstant("#setStBgEnabled", () => patchSubStyle({ bgEnabled: $("#setStBgEnabled").checked }));
+      const onIn = (sel, fn) => { const el = $(sel); if (el) el.oninput = fn; };
+      onIn("#setStColor", () => patchSubStyle({ color: $("#setStColor").value }));
+      onIn("#setStBgColor", () => patchSubStyle({ bgColor: $("#setStBgColor").value }));
+      onIn("#setStOutlineColor", () => patchSubStyle({ outlineColor: $("#setStOutlineColor").value }));
+      onIn("#setStFontSize", () => {
+        const v = Number($("#setStFontSize").value);
+        $("#setStFontSizeVal").textContent = `${v}px`;
+        patchSubStyle({ fontSize: v });
+      });
+      onIn("#setStBgOpacity", () => {
+        const v = Number($("#setStBgOpacity").value);
+        $("#setStBgOpVal").textContent = `${Math.round(v * 100)}%`;
+        patchSubStyle({ bgOpacity: v });
+      });
+      onIn("#setStOutlineWidth", () => {
+        const v = Number($("#setStOutlineWidth").value);
+        $("#setStOutWVal").textContent = String(v);
+        patchSubStyle({ outlineWidth: v });
+      });
+      onIn("#setStShadow", () => {
+        const v = Number($("#setStShadow").value);
+        $("#setStShadowVal").textContent = String(v);
+        patchSubStyle({ shadowOffset: v });
+      });
+      onIn("#setStMarginY", () => {
+        const v = Number($("#setStMarginY").value);
+        $("#setStMarginYVal").textContent = `${v}px`;
+        patchSubStyle({ marginY: v });
+      });
+      const resetStyleBtn = $("#setSubStyleResetBtn");
+      if (resetStyleBtn) resetStyleBtn.onclick = async () => {
+        await saveVideoPatch({ subStyle: { ...DEFAULT_SUB_STYLE } }, "Subtitle style reset!");
+        render();
+      };
+    }
 
     // Appearance
     viewport.querySelectorAll("[data-theme-pick]").forEach((b) => {
