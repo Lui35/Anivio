@@ -59,10 +59,11 @@ function loadDesktopPrefs() {
       return {
         volume: typeof p.volume === "number" ? Math.max(0, Math.min(130, p.volume)) : 100,
         muted: Boolean(p.muted),
+        subScale: typeof p.subScale === "number" ? Math.max(0.5, Math.min(2.0, p.subScale)) : 1.0,
       };
     }
   } catch {}
-  return { volume: 100, muted: false };
+  return { volume: 100, muted: false, subScale: 1.0 };
 }
 
 function saveDesktopPrefs(patch) {
@@ -161,6 +162,55 @@ async function ensureCompanionRunning() {
     }
   }
   logLine("Timed out waiting for Companion server.");
+}
+
+function postJsonResult(urlPath, body) {
+  return new Promise((resolve) => {
+    const raw = JSON.stringify(body);
+    const req = http.request(
+      `${COMPANION_URL}${urlPath}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(raw) },
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch {
+            resolve({ ok: false, error: `HTTP ${res.statusCode}` });
+          }
+        });
+      }
+    );
+    req.on("error", (err) => resolve({ ok: false, error: err.message }));
+    req.write(raw);
+    req.end();
+  });
+}
+
+function downloadExternalSub(subUrl) {
+  return new Promise((resolve, reject) => {
+    const proxyUrl = `${COMPANION_URL}/api/proxy?url=${encodeURIComponent(subUrl)}`;
+    http.get(proxyUrl, { timeout: 15000 }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        return reject(new Error(`Subtitle HTTP ${res.statusCode}`));
+      }
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const buf = Buffer.concat(chunks);
+        const ext = /\.ass(\?|$)/i.test(subUrl) ? ".ass" : (/\.vtt(\?|$)/i.test(subUrl) ? ".vtt" : ".srt");
+        const hash = crypto.createHash("md5").update(subUrl).digest("hex").slice(0, 12);
+        const outPath = path.join(os.tmpdir(), `anivio-sub-${hash}${ext}`);
+        fs.writeFileSync(outPath, buf);
+        resolve(outPath);
+      });
+    }).on("error", reject);
+  });
 }
 
 function postJson(urlPath, body) {
@@ -294,7 +344,7 @@ function startMpvPolling() {
   clearInterval(mpv.pollTimer);
   mpv.pollTimer = setInterval(async () => {
     if (!mpv.socket || mpv.socket.destroyed) return;
-    const [pos, dur, paused, vol, muted, speed, idle, aid, sid, tracks] = await Promise.all([
+    const [pos, dur, paused, vol, muted, speed, idle, aid, sid, subDelay, subScale, tracks] = await Promise.all([
       mpvGetProp("time-pos"),
       mpvGetProp("duration"),
       mpvGetProp("pause"),
@@ -304,6 +354,8 @@ function startMpvPolling() {
       mpvGetProp("core-idle"),
       mpvGetProp("aid"),
       mpvGetProp("sid"),
+      mpvGetProp("sub-delay"),
+      mpvGetProp("sub-scale"),
       mpvGetProp("track-list"),
     ]);
 
@@ -316,6 +368,8 @@ function startMpvPolling() {
     mpv.state.buffering = Boolean(idle && !paused && (!dur || pos < 0.2));
     if (aid !== undefined) mpv.state.aid = aid;
     if (sid !== undefined) mpv.state.sid = sid;
+    if (typeof subDelay === "number") mpv.state.subDelay = Math.round(subDelay * 100) / 100;
+    if (typeof subScale === "number") mpv.state.subScale = Math.round(subScale * 100) / 100;
     if (Array.isArray(tracks)) {
       mpv.state.tracks = tracks
         .filter((t) => t.type === "audio" || t.type === "sub")
@@ -422,10 +476,11 @@ async function openEmbeddedPlayer(payload) {
     "--autofit-larger=100%x100%",
     `--volume=${desktopPrefs.volume}`,
     `--mute=${desktopPrefs.muted ? "yes" : "no"}`,
+    `--sub-scale=${Number(payload.subScale || desktopPrefs.subScale || 1)}`,
     `--input-ipc-server=${pipeName}`,
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
-    "--slang=eng,en,ara,ar",
+    `--slang=${payload.preferredSubLang || "eng"},eng,en,ara,ar`,
     `--alang=${(payload.preferredAudio || ["jpn", "ja", "eng"]).join(",")}`,
     `--speed=${Number(payload.playbackSpeed || 1)}`,
   ];
@@ -517,6 +572,9 @@ async function openEmbeddedPlayer(payload) {
     playbackSpeed: Number(payload.playbackSpeed || 1),
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
+    subScale: Number(payload.subScale || desktopPrefs.subScale || 1),
+    externalSubs: payload.externalSubs || [],
+    autoSyncSubs: Boolean(payload.autoSyncSubs),
     skipIntervals: payload.skipIntervals || [],
     autoSkipIntro: Boolean(payload.autoSkipIntro),
     autoSkipOutro: Boolean(payload.autoSkipOutro),
@@ -645,6 +703,61 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
     case "setSubTrack":
       await mpvSend(["set_property", "sid", args.id === null ? "no" : args.id]);
       break;
+    case "addExternalSub": {
+      try {
+        const localPath = await downloadExternalSub(args.url);
+        await mpvSend(["sub-add", localPath, "select", String(args.title || "Addon Sub"), String(args.lang || "eng")]);
+        await mpvSend(["set_property", "sub-delay", 0]);
+        if (args.autoSync && mpv.meta?.streamUrl) {
+          if (hudWin && !hudWin.isDestroyed()) {
+            hudWin.webContents.send("hud:state", { ...mpv.state, syncStatus: "Syncing subtitle…" });
+          }
+          const res = await postJsonResult("/api/subs/autosync", {
+            streamUrl: mpv.meta.streamUrl,
+            subtitleUrl: args.url,
+            headers: mpv.meta.headers || {},
+            subStreamIndex: 0,
+          });
+          if (res.ok && typeof res.offsetSec === "number") {
+            await mpvSend(["set_property", "sub-delay", res.offsetSec]);
+            return { ok: true, synced: true, offsetSec: res.offsetSec, confidence: res.confidence };
+          }
+          return { ok: true, synced: false, error: res.error || "No confident match" };
+        }
+        return { ok: true, synced: false };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    case "autoSyncSub": {
+      if (!mpv.meta?.streamUrl || !args.url) {
+        return { ok: false, error: "Select an add-on subtitle first." };
+      }
+      const res = await postJsonResult("/api/subs/autosync", {
+        streamUrl: mpv.meta.streamUrl,
+        subtitleUrl: args.url,
+        headers: mpv.meta.headers || {},
+        subStreamIndex: Number(args.subStreamIndex || 0),
+      });
+      if (res.ok && typeof res.offsetSec === "number") {
+        await mpvSend(["set_property", "sub-delay", res.offsetSec]);
+      }
+      return res;
+    }
+    case "setSubDelay": {
+      const val = Math.round(Number(args.seconds || 0) * 100) / 100;
+      mpv.state.subDelay = val;
+      await mpvSend(["set_property", "sub-delay", val]);
+      break;
+    }
+    case "setSubScale": {
+      const sc = Math.max(0.5, Math.min(2.0, Number(args.scale || 1)));
+      desktopPrefs = saveDesktopPrefs({ subScale: sc });
+      mpv.state.subScale = sc;
+      await mpvSend(["set_property", "sub-scale", sc]);
+      postJson("/api/settings", { subScale: sc });
+      break;
+    }
     case "setAnime4k": {
       const enabled = Boolean(args.enabled);
       const preset = String(args.preset || mpv.state.anime4kPreset || "BALANCED").toUpperCase();

@@ -32,6 +32,7 @@ from web_backend import (
     EventBus,
     MpvLauncher,
     SharedStateStore,
+    auto_sync_subtitle_to_stream,
     encode_backup_bundle,
     guess_static_content_type,
     parse_addon_bundle_input,
@@ -1285,6 +1286,25 @@ function revoke(id) {{
                         "port": port,
                     },
                 )
+                return
+
+            if path == "/api/subs/autosync":
+                if not self._require_auth_or_local():
+                    return
+                stream_url = str(payload.get("streamUrl") or "").strip()
+                sub_url = str(payload.get("subtitleUrl") or "").strip()
+                headers = {str(k): str(v) for k, v in (payload.get("headers") or {}).items()}
+                sub_idx = int(payload.get("subStreamIndex") or 0)
+                if not stream_url or not sub_url:
+                    self._send_json(400, {"error": "streamUrl and subtitleUrl are required"})
+                    return
+                result = auto_sync_subtitle_to_stream(
+                    stream_url=stream_url,
+                    subtitle_url=sub_url,
+                    headers=headers,
+                    sub_stream_index=sub_idx,
+                )
+                self._send_json(200 if result.get("ok") else 422, result)
                 return
 
             if path == "/api/backup/import":

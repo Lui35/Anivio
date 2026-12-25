@@ -233,6 +233,9 @@ class SharedStateStore:
             "animeSkipEnabled": False,
             "animeSkipClientId": "",
             "introDbApiKey": "",
+            "autoSyncSubs": False,
+            "preferredSubLang": "eng",
+            "subScale": 1.0,
             "playbackSpeed": 1.0,
             "heroEnabled": True,
             "posterStyle": "portrait",
@@ -469,6 +472,9 @@ class SharedStateStore:
             "animeSkipEnabled",
             "animeSkipClientId",
             "introDbApiKey",
+            "autoSyncSubs",
+            "preferredSubLang",
+            "subScale",
             "playbackSpeed",
             "heroEnabled",
             "posterStyle",
@@ -794,6 +800,157 @@ def parse_backup_bundle(raw: str) -> dict[str, Any]:
     if addons_res["error"]:
         return {"error": addons_res["error"]}
     return {"error": None, "type": "addons", "data": {"addons": addons_res["addons"]}}
+
+
+def _parse_srt_starts(text: str) -> list[float]:
+    """Parse cue start timestamps in seconds from SRT/VTT/ASS text."""
+    starts: list[float] = []
+    # SRT / VTT: 00:01:23,456 --> or 00:01:23.456 -->
+    for m in re.finditer(r"(?m)^\s*(?:\d+:)?(\d{1,2}):(\d{2})[,.](\d{2,3})\s*-->", text):
+        full = m.group(0)
+        hms = re.match(r"\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{2,3})", full)
+        if hms:
+            h, mn, s, ms = int(hms.group(1)), int(hms.group(2)), int(hms.group(3)), hms.group(4)
+            starts.append(h * 3600 + mn * 60 + s + int(ms.ljust(3, "0")) / 1000.0)
+        else:
+            mn, s, ms = int(m.group(1)), int(m.group(2)), m.group(3)
+            starts.append(mn * 60 + s + int(ms.ljust(3, "0")) / 1000.0)
+    if starts:
+        return sorted(starts)
+    # ASS / SSA: Dialogue: 0,0:01:23.45,...
+    for m in re.finditer(r"(?m)^Dialogue:\s*\d+,(\d+):(\d{2}):(\d{2})\.(\d{2}),", text):
+        h, mn, s, cs = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        starts.append(h * 3600 + mn * 60 + s + cs / 100.0)
+    return sorted(starts)
+
+
+def _compute_best_offset_sec(ref_starts: list[float], target_starts: list[float], max_shift: float = 30.0) -> tuple[float, float]:
+    """Find constant delay shift (seconds) aligning target_starts onto ref_starts via 100ms binned correlation."""
+    if len(ref_starts) < 8 or len(target_starts) < 8:
+        return 0.0, 0.0
+    ref = [t for t in ref_starts if t <= 1800.0][:300]
+    tgt = [t for t in target_starts if t <= 1800.0][:300]
+    if len(ref) < 8 or len(tgt) < 8:
+        return 0.0, 0.0
+
+    step = 0.1
+    # Coarse search at 0.25s across [-max_shift, +max_shift]
+    best_coarse = 0.0
+    best_score = -1.0
+    ref_set_coarse = {int(round(t / 0.5)) for t in ref}
+    bins = int(max_shift / 0.25)
+    scores: list[float] = []
+    for k in range(-bins, bins + 1):
+        shift = k * 0.25
+        hits = 0
+        for t in tgt:
+            idx = int(round((t + shift) / 0.5))
+            if idx in ref_set_coarse or (idx - 1) in ref_set_coarse or (idx + 1) in ref_set_coarse:
+                hits += 1
+        scores.append(float(hits))
+        if hits > best_score:
+            best_score = float(hits)
+            best_coarse = shift
+
+    # Fine search at 0.05s around best coarse offset (prefer exact 100ms bin match)
+    ref_set_fine = {int(round(t / 0.1)) for t in ref}
+    best_fine = best_coarse
+    best_fine_score = -1
+    for k in range(-10, 11):
+        shift = best_coarse + k * 0.05
+        score = 0
+        for t in tgt:
+            idx = int(round((t + shift) / 0.1))
+            if idx in ref_set_fine:
+                score += 2
+            elif (idx - 1) in ref_set_fine or (idx + 1) in ref_set_fine:
+                score += 1
+        if score > best_fine_score:
+            best_fine_score = score
+            best_fine = shift
+
+    # Confidence: compare peak against median baseline
+    sorted_scores = sorted(scores)
+    median = sorted_scores[len(sorted_scores) // 2] if sorted_scores else 1.0
+    ratio = best_score / max(1.0, median)
+    coverage = best_score / max(1.0, len(tgt))
+    confidence = min(1.0, max(0.0, (ratio - 1.2) / 2.5)) if coverage >= 0.25 else 0.0
+    return round(best_fine, 3), round(confidence, 3)
+
+
+def auto_sync_subtitle_to_stream(
+    stream_url: str,
+    subtitle_url: str,
+    headers: Optional[dict[str, str]] = None,
+    sub_stream_index: int = 0,
+    timeout: float = 28.0,
+) -> dict[str, Any]:
+    """Compare an external add-on subtitle against the video's embedded subtitle track using FFmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return {"ok": False, "error": "FFmpeg not found on this PC."}
+
+    # 1. Download target add-on subtitle
+    try:
+        code, _, raw_sub = proxy_fetch(subtitle_url, accept="*/*", timeout=15.0)
+        if code not in range(200, 300):
+            return {"ok": False, "error": f"Failed to download subtitle (HTTP {code})"}
+        sub_text = raw_sub.decode("utf-8-sig", errors="replace")
+    except Exception as exc:
+        return {"ok": False, "error": f"Subtitle download failed: {exc}"}
+
+    target_starts = _parse_srt_starts(sub_text)
+    if len(target_starts) < 8:
+        return {"ok": False, "error": "Selected subtitle has too few dialogue lines."}
+
+    # 2. Extract embedded reference subtitle timings from stream via FFmpeg (first ~15 min max for speed)
+    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+    if headers:
+        hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
+        if hdr:
+            cmd.extend(["-headers", hdr])
+    cmd.extend([
+        "-t", "900",
+        "-i", stream_url,
+        "-map", f"0:s:{sub_stream_index}",
+        "-f", "srt",
+        "-",
+    ])
+    kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(cmd, timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Timed out reading embedded subtitle track."}
+    except Exception as exc:
+        return {"ok": False, "error": f"FFmpeg error: {exc}"}
+
+    if proc.returncode != 0 or not proc.stdout:
+        return {"ok": False, "error": "Video has no readable embedded subtitle track to sync against."}
+
+    ref_text = proc.stdout.decode("utf-8-sig", errors="replace")
+    ref_starts = _parse_srt_starts(ref_text)
+    if len(ref_starts) < 8:
+        return {"ok": False, "error": "Embedded reference track has too few cues."}
+
+    offset_sec, confidence = _compute_best_offset_sec(ref_starts, target_starts)
+    if confidence < 0.25:
+        return {
+            "ok": False,
+            "offsetSec": 0.0,
+            "confidence": confidence,
+            "error": "Could not find a confident timing match.",
+        }
+
+    # In MPV, positive sub-delay displays subtitles LATER; shifting target by offset means delay = offset_sec
+    return {
+        "ok": True,
+        "offsetSec": offset_sec,
+        "confidence": confidence,
+        "refCues": len(ref_starts),
+        "targetCues": len(target_starts),
+    }
 
 
 def guess_static_content_type(path: Path) -> str:

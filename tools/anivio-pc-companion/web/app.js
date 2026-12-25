@@ -817,10 +817,68 @@
     } catch (e) { toast(`MPV error: ${e.message}`); }
   }
 
+  // --- External Add-on Subtitles Fetcher (OpenSubtitles, SubMaker, etc.) ---
+  async function fetchAddonSubtitles(meta, video, epNum) {
+    const type = meta?.type || "series";
+    const imdbId = extractImdbId(meta, video);
+    const season = Number(video?.season ?? 1);
+    const ep = Number(epNum || 1);
+    const candidates = [];
+    if (imdbId) candidates.push({ type: meta?.type === "movie" ? "movie" : "series", id: meta?.type === "movie" ? imdbId : `${imdbId}:${season}:${ep}` });
+    if (video?.id) candidates.push({ type, id: video.id });
+    if (meta?.id?.startsWith("kitsu:")) {
+      candidates.push({ type: "series", id: `${meta.id}:${ep}` });
+      candidates.push({ type: "anime", id: `${meta.id}:${ep}` });
+    }
+    const uniq = candidates.filter((c, i, arr) => arr.findIndex((x) => x.type === c.type && x.id === c.id) === i);
+    const out = [];
+    const seenUrls = new Set();
+
+    await Promise.all(
+      state.addons.filter((a) => a.enabled).map(async (addon) => {
+        const manifest = state.manifests.get(addon.url);
+        if (!manifest || manifest._error) return;
+        const subRes = parseResources(manifest).find((r) => r.name === "subtitles");
+        if (!subRes) return;
+        const match = uniq.find((c) => {
+          const tOk = !subRes.types.length || subRes.types.includes(c.type);
+          const pOk = !subRes.idPrefixes.length || subRes.idPrefixes.some((p) => c.id.startsWith(p));
+          return tOk && pOk;
+        });
+        if (!match) return;
+        const url = `${addonBase(addon.url)}/subtitles/${encodeURIComponent(match.type)}/${encodeURIComponent(match.id)}.json${addonQuery(addon.url)}`;
+        try {
+          const data = await proxyJson(url);
+          for (const s of data?.subtitles || []) {
+            if (!s?.url || seenUrls.has(s.url)) continue;
+            seenUrls.add(s.url);
+            out.push({
+              url: s.url,
+              lang: s.lang || "und",
+              addonName: addon.name || manifest.name || "Addon",
+              label: `${(s.lang || "Sub").toUpperCase()} · ${addon.name || manifest.name || "Addon"}`,
+            });
+          }
+        } catch {}
+      })
+    );
+
+    const pref = String(state.settings.preferredSubLang || "eng").toLowerCase();
+    out.sort((a, b) => {
+      const aMatch = String(a.lang).toLowerCase().startsWith(pref) ? 0 : 1;
+      const bMatch = String(b.lang).toLowerCase().startsWith(pref) ? 0 : 1;
+      return aMatch - bMatch;
+    });
+    return out;
+  }
+
   async function startWebPlayer(stream, meta, video, epNum, startSeconds = 0, useAnime4k = state.settings.anime4kEnabled) {
-    // Inside Anivio Desktop, always use embedded lossless MPV with live Anime4K & HUD overlay!
+    // Inside Anivio Desktop, always use embedded lossless MPV with live Anime4K, subs & AutoSync HUD!
     if (window.anivioDesktop?.isDesktop) {
-      const skipIntervals = await fetchSkipIntervals(meta, video, epNum, 0).catch(() => []);
+      const [skipIntervals, externalSubs] = await Promise.all([
+        fetchSkipIntervals(meta, video, epNum, 0).catch(() => []),
+        fetchAddonSubtitles(meta, video, epNum).catch(() => []),
+      ]);
       const totalEps = (meta.videos || []).length || meta.episodes || 0;
       await window.anivioDesktop.play({
         streamUrl: stream.url,
@@ -838,7 +896,11 @@
         preset: state.settings.anime4kPreset || "BALANCED",
         anime4kEnabled: Boolean(useAnime4k),
         preferredAudio: state.settings.preferredAudio || ["jpn", "ja", "eng"],
+        preferredSubLang: state.settings.preferredSubLang || "eng",
+        autoSyncSubs: Boolean(state.settings.autoSyncSubs),
+        subScale: Number(state.settings.subScale || 1),
         playbackSpeed: Number(state.settings.playbackSpeed || 1),
+        externalSubs,
         skipIntervals,
         autoSkipIntro: Boolean(state.settings.autoSkipIntro),
         autoSkipOutro: Boolean(state.settings.autoSkipOutro),
@@ -1659,6 +1721,16 @@
             <div><strong>Next Episode Prompt at Outro</strong><div class="muted small">Show floating Next Episode button during the ending</div></div>
             <label class="switch"><input type="checkbox" id="vidNextOutro" ${s.showNextAtOutro !== false ? "checked" : ""} /><span class="slider"></span></label>
           </div>
+          <div class="nuvio-row">
+            <div><strong>Auto Sync Subtitle</strong><div class="muted small">Compare add-on subtitles against embedded track timing via FFmpeg</div></div>
+            <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Preferred Subtitle Language</strong><div class="muted small">Prioritize add-on subtitles matching this language</div></div>
+            <select id="vidPrefSubLang" style="width:auto">
+              ${[["eng", "English"], ["ara", "Arabic"], ["jpn", "Japanese"], ["spa", "Spanish"], ["fre", "French"], ["ger", "German"]].map(([code, lbl]) => `<option value="${code}" ${(s.preferredSubLang || "eng") === code ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
+          </div>
         </div>
 
         <div class="nuvio-card">
@@ -2062,6 +2134,8 @@
         autoSkipOutro: $("#vidAutoOutro").checked,
         autoSkipRecap: $("#vidAutoRecap").checked,
         showNextAtOutro: $("#vidNextOutro").checked,
+        autoSyncSubs: $("#vidAutoSyncSubs").checked,
+        preferredSubLang: $("#vidPrefSubLang").value,
         playbackSpeed: Number($("#vidSpeed").value || 1),
         introDbApiKey: ($("#skipIntroDbKey").value || "").trim(),
         animeSkipClientId: ($("#skipAnimeSkipId").value || "").trim(),

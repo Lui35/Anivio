@@ -31,7 +31,7 @@
           <option value="ULTRA">Anime4K: Ultra</option>
         </select>
         <select class="pill-select" id="audioSelect" title="Audio Track"></select>
-        <select class="pill-select" id="subSelect" title="Subtitles"></select>
+        <button class="pill-btn" id="subsToggleBtn" title="Subtitles &amp; Auto-Sync">CC</button>
         <select class="pill-select" id="speedSelect" title="Speed">
           <option value="0.75">0.75×</option>
           <option value="1" selected>1×</option>
@@ -41,6 +41,37 @@
         </select>
         <button class="pill-btn" id="watchedBtn">✓ Watched</button>
       </div>
+    </div>
+
+    <!-- Subtitles & Auto-Sync Popover -->
+    <div class="subs-panel hidden" id="subsPanel">
+      <div class="subs-head">
+        <strong>Subtitles &amp; Auto-Sync</strong>
+        <button class="pill-btn" id="subsCloseBtn" style="padding:3px 9px">✕</button>
+      </div>
+      <div class="subs-controls">
+        <div class="subs-row">
+          <span class="subs-lbl">Delay</span>
+          <div class="grp">
+            <button class="mini-btn" data-delay="-0.5">-0.5s</button>
+            <button class="mini-btn" data-delay="-0.1">-0.1s</button>
+            <span class="delay-val" id="subDelayVal">0.0s</span>
+            <button class="mini-btn" data-delay="0.1">+0.1s</button>
+            <button class="mini-btn" data-delay="0.5">+0.5s</button>
+            <button class="mini-btn" id="subDelayReset">0</button>
+          </div>
+        </div>
+        <div class="subs-row">
+          <span class="subs-lbl">Size</span>
+          <input type="range" class="vol" id="subScaleRange" min="0.6" max="1.8" step="0.05" value="1" style="flex:1" />
+          <span class="delay-val" id="subScaleVal">1.0×</span>
+        </div>
+        <div class="subs-row">
+          <button class="autosync-btn" id="autoSyncBtn">⟳ Auto Sync Selected Subtitle</button>
+        </div>
+        <div class="sync-status" id="syncStatusTxt"></div>
+      </div>
+      <div class="subs-list" id="subsList"></div>
     </div>
 
     <!-- Floating Skip / Next Episode -->
