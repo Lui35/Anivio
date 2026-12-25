@@ -58,17 +58,28 @@ const DEFAULT_SUB_STYLE = {
   bold: false,
   italic: false,
   letterSpacing: 0,
-  alignY: "bottom", // bottom | center | top
+  lineHeight: 1.35,
+  alignX: "center",
+  alignY: "bottom",
   color: "#FFFFFF",
+  textOpacity: 1.0,
+  outlineEnabled: true,
+  outlineColor: "#000000",
+  outlineOpacity: 1.0,
+  outlineWidth: 2.5,
+  shadowEnabled: true,
+  shadowColor: "#000000",
+  shadowOpacity: 0.75,
+  shadowOffset: 1.5,
+  shadowBlur: 0.0,
   bgEnabled: false,
+  bgStyle: "background-box", // background-box | opaque-box
   bgColor: "#000000",
   bgOpacity: 0.65,
   boxPadding: 8,
-  borderStyle: "outline-and-shadow",
-  outlineColor: "#000000",
-  outlineWidth: 2.5,
-  shadowOffset: 1.5,
+  boxRadius: 6,
   marginY: 42,
+  marginX: 22,
 };
 
 function hexToMpvColor(hex, alpha = 1.0) {
@@ -343,25 +354,42 @@ async function mpvGetProp(name) {
   return resp && resp.error === "success" ? resp.data : undefined;
 }
 
-async function applySubStyleToMpv(style) {
+function subStyleMpvProps(style) {
   const s = { ...DEFAULT_SUB_STYLE, ...(style || {}) };
-  const borderSize = s.bgEnabled ? Number(s.boxPadding ?? 8) : Number(s.outlineWidth ?? 2.5);
+  const alignX = ["left", "center", "right"].includes(s.alignX) ? s.alignX : "center";
   const alignY = ["top", "center", "bottom"].includes(s.alignY) ? s.alignY : "bottom";
-  await Promise.all([
-    mpvSend(["set_property", "sub-font", s.font || "sans-serif"]),
-    mpvSend(["set_property", "sub-font-size", Number(s.fontSize || 52)]),
-    mpvSend(["set_property", "sub-bold", s.bold ? "yes" : "no"]),
-    mpvSend(["set_property", "sub-italic", s.italic ? "yes" : "no"]),
-    mpvSend(["set_property", "sub-spacing", Number(s.letterSpacing ?? 0)]),
-    mpvSend(["set_property", "sub-align-y", alignY]),
-    mpvSend(["set_property", "sub-color", hexToMpvColor(s.color, 1.0)]),
-    mpvSend(["set_property", "sub-back-color", s.bgEnabled ? hexToMpvColor(s.bgColor, Number(s.bgOpacity ?? 0.65)) : "#00000000"]),
-    mpvSend(["set_property", "sub-border-style", s.bgEnabled ? "opaque-box" : "outline-and-shadow"]),
-    mpvSend(["set_property", "sub-border-color", hexToMpvColor(s.bgEnabled ? s.bgColor : s.outlineColor, s.bgEnabled ? Number(s.bgOpacity ?? 0.65) : 1.0)]),
-    mpvSend(["set_property", "sub-border-size", borderSize]),
-    mpvSend(["set_property", "sub-shadow-offset", Number(s.shadowOffset ?? 1.5)]),
-    mpvSend(["set_property", "sub-margin-y", Number(s.marginY ?? 42)]),
-  ]);
+  const outlineOn = s.outlineEnabled !== false && Number(s.outlineWidth ?? 2.5) > 0;
+  const shadowOn = s.shadowEnabled !== false && Number(s.shadowOffset ?? 1.5) > 0;
+  const bgOn = Boolean(s.bgEnabled);
+  const borderStyle = bgOn ? (s.bgStyle === "opaque-box" ? "opaque-box" : "background-box") : "outline-and-shadow";
+  const borderColor = bgOn
+    ? hexToMpvColor(s.bgColor, Number(s.bgOpacity ?? 0.65))
+    : hexToMpvColor(s.outlineColor, outlineOn ? Number(s.outlineOpacity ?? 1.0) : 0.0);
+  const borderSize = bgOn ? Number(s.boxPadding ?? 8) : (outlineOn ? Number(s.outlineWidth ?? 2.5) : 0);
+  return {
+    "sub-font": s.font || "sans-serif",
+    "sub-font-size": Number(s.fontSize || 52),
+    "sub-bold": s.bold ? "yes" : "no",
+    "sub-italic": s.italic ? "yes" : "no",
+    "sub-spacing": Number(s.letterSpacing ?? 0),
+    "sub-align-x": alignX,
+    "sub-align-y": alignY,
+    "sub-color": hexToMpvColor(s.color, Number(s.textOpacity ?? 1.0)),
+    "sub-back-color": bgOn ? hexToMpvColor(s.bgColor, Number(s.bgOpacity ?? 0.65)) : "#00000000",
+    "sub-border-style": borderStyle,
+    "sub-border-color": borderColor,
+    "sub-border-size": borderSize,
+    "sub-shadow-color": shadowOn ? hexToMpvColor(s.shadowColor || "#000000", Number(s.shadowOpacity ?? 0.75)) : "#00000000",
+    "sub-shadow-offset": shadowOn ? Number(s.shadowOffset ?? 1.5) : 0,
+    "sub-blur": Number(s.shadowBlur ?? 0),
+    "sub-margin-y": Number(s.marginY ?? 42),
+    "sub-margin-x": Number(s.marginX ?? 22),
+  };
+}
+
+async function applySubStyleToMpv(style) {
+  const props = subStyleMpvProps(style);
+  await Promise.all(Object.entries(props).map(([k, v]) => mpvSend(["set_property", k, v])));
 }
 
 function normSubLangCode(raw) {
@@ -752,19 +780,7 @@ async function openEmbeddedPlayer(payload) {
     "--autofit-larger=100%x100%",
     `--volume=${desktopPrefs.volume}`,
     `--mute=${desktopPrefs.muted ? "yes" : "no"}`,
-    `--sub-font=${st.font || "sans-serif"}`,
-    `--sub-font-size=${Number(st.fontSize || 52)}`,
-    `--sub-bold=${st.bold ? "yes" : "no"}`,
-    `--sub-italic=${st.italic ? "yes" : "no"}`,
-    `--sub-spacing=${Number(st.letterSpacing ?? 0)}`,
-    `--sub-align-y=${["top", "center", "bottom"].includes(st.alignY) ? st.alignY : "bottom"}`,
-    `--sub-color=${hexToMpvColor(st.color, 1.0)}`,
-    `--sub-back-color=${st.bgEnabled ? hexToMpvColor(st.bgColor, Number(st.bgOpacity ?? 0.65)) : "#00000000"}`,
-    `--sub-border-style=${st.bgEnabled ? "opaque-box" : "outline-and-shadow"}`,
-    `--sub-border-color=${hexToMpvColor(st.bgEnabled ? st.bgColor : st.outlineColor, st.bgEnabled ? Number(st.bgOpacity ?? 0.65) : 1.0)}`,
-    `--sub-border-size=${st.bgEnabled ? Number(st.boxPadding ?? 8) : Number(st.outlineWidth ?? 2.5)}`,
-    `--sub-shadow-offset=${Number(st.shadowOffset ?? 1.5)}`,
-    `--sub-margin-y=${Number(st.marginY ?? 42)}`,
+    ...Object.entries(subStyleMpvProps(st)).map(([k, v]) => `--${k}=${v}`),
     `--input-ipc-server=${pipeName}`,
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",

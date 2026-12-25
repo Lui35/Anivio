@@ -1886,43 +1886,37 @@
     bold: false,
     italic: false,
     letterSpacing: 0,
+    lineHeight: 1.35,
+    alignX: "center",
     alignY: "bottom",
     color: "#FFFFFF",
+    textOpacity: 1.0,
+    outlineEnabled: true,
+    outlineColor: "#000000",
+    outlineOpacity: 1.0,
+    outlineWidth: 2.5,
+    shadowEnabled: true,
+    shadowColor: "#000000",
+    shadowOpacity: 0.75,
+    shadowOffset: 1.5,
+    shadowBlur: 0.0,
     bgEnabled: false,
+    bgStyle: "background-box",
     bgColor: "#000000",
     bgOpacity: 0.65,
     boxPadding: 8,
-    outlineColor: "#000000",
-    outlineWidth: 2.5,
-    shadowOffset: 1.5,
+    boxRadius: 6,
     marginY: 42,
+    marginX: 22,
   };
 
   const SUB_STYLE_PRESETS = [
-    {
-      id: "classic", label: "Classic",
-      style: { font: "Inter", fontSize: 52, bold: false, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 2.5, shadowOffset: 1.5, marginY: 42 },
-    },
-    {
-      id: "netflix", label: "Netflix",
-      style: { font: "Segoe UI", fontSize: 54, bold: true, italic: false, letterSpacing: 0.5, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 1.5, shadowOffset: 3.0, marginY: 54 },
-    },
-    {
-      id: "yellow_anime", label: "Yellow Anime",
-      style: { font: "Trebuchet MS", fontSize: 54, bold: true, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFE26A", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 3.5, shadowOffset: 2.0, marginY: 44 },
-    },
-    {
-      id: "cinema_box", label: "Cinema Box",
-      style: { font: "Inter", fontSize: 50, bold: false, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: true, bgColor: "#0A0A0E", bgOpacity: 0.72, boxPadding: 9, outlineColor: "#000000", outlineWidth: 0, shadowOffset: 0, marginY: 46 },
-    },
-    {
-      id: "arabic_clean", label: "Arabic Clean", lang: "ara",
-      style: { font: "Cairo", fontSize: 56, bold: true, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 3.0, shadowOffset: 2.0, marginY: 48 },
-    },
-    {
-      id: "high_contrast", label: "High Contrast",
-      style: { font: "Arial", fontSize: 54, bold: true, italic: false, letterSpacing: 0.5, alignY: "bottom", color: "#FFF176", bgEnabled: true, bgColor: "#000000", bgOpacity: 0.88, boxPadding: 10, outlineColor: "#000000", outlineWidth: 0, shadowOffset: 0, marginY: 46 },
-    },
+    { id: "classic", label: "Classic", style: { ...DEFAULT_SUB_STYLE } },
+    { id: "netflix", label: "Netflix", style: { ...DEFAULT_SUB_STYLE, font: "Segoe UI", fontSize: 54, bold: true, letterSpacing: 0.5, outlineEnabled: true, outlineWidth: 1.5, shadowOffset: 3.0, shadowOpacity: 0.85, marginY: 54 } },
+    { id: "yellow_anime", label: "Yellow Anime", style: { ...DEFAULT_SUB_STYLE, font: "Trebuchet MS", fontSize: 54, bold: true, color: "#FFE26A", outlineWidth: 3.5, shadowOffset: 2.0, marginY: 44 } },
+    { id: "cinema_box", label: "Cinema Box", style: { ...DEFAULT_SUB_STYLE, fontSize: 50, outlineEnabled: false, shadowEnabled: false, bgEnabled: true, bgStyle: "background-box", bgColor: "#0A0A0E", bgOpacity: 0.72, boxPadding: 10, boxRadius: 10, marginY: 46 } },
+    { id: "arabic_clean", label: "Arabic Clean", lang: "ara", style: { ...DEFAULT_SUB_STYLE, font: "Cairo", fontSize: 56, bold: true, outlineWidth: 3.0, shadowOffset: 2.0, marginY: 48 } },
+    { id: "high_contrast", label: "High Contrast", style: { ...DEFAULT_SUB_STYLE, font: "Arial", fontSize: 54, bold: true, color: "#FFF176", outlineEnabled: false, shadowEnabled: false, bgEnabled: true, bgStyle: "opaque-box", bgColor: "#000000", bgOpacity: 0.9, boxPadding: 10, boxRadius: 4, marginY: 46 } },
   ];
 
   let subPreviewLang = "ara";
@@ -1945,34 +1939,55 @@
     el.textContent = isAr
       ? "مرحباً بكم في نادي الثور الأسود!\nلن تتوقف معركتنا اليوم."
       : "Welcome to the Black Bulls!\nOur battle doesn't end today.";
+
     const stageW = stage.clientWidth || 680;
-    const scaledPx = Math.max(12, Math.round((Number(s.fontSize || 52) / 1280) * stageW * 1.15));
-    const outlineW = Number(s.outlineWidth ?? 2.5) * 0.65;
-    const shadow = Number(s.shadowOffset ?? 1.5) * 0.9;
-    const mPx = Math.round(Number(s.marginY ?? 42) * (stageW / 1280) * 0.9);
+    const scale = stageW / 1280;
+    const scaledPx = Math.max(12, Math.round(Number(s.fontSize || 52) * scale * 1.15));
+    const mY = Math.round(Number(s.marginY ?? 42) * scale * 0.9);
+    const mX = Math.round(Number(s.marginX ?? 22) * scale * 1.1);
     const alignY = ["top", "center", "bottom"].includes(s.alignY) ? s.alignY : "bottom";
+    const alignX = ["left", "center", "right"].includes(s.alignX) ? s.alignX : "center";
+
     stage.style.alignItems = alignY === "top" ? "flex-start" : (alignY === "center" ? "center" : "flex-end");
-    el.style.marginTop = alignY === "top" ? `${mPx}px` : "0";
-    el.style.marginBottom = alignY === "bottom" ? `${mPx}px` : "0";
+    stage.style.justifyContent = alignX === "left" ? "flex-start" : (alignX === "right" ? "flex-end" : "center");
+    el.style.textAlign = alignX;
+    el.style.marginTop = alignY === "top" ? `${mY}px` : "0";
+    el.style.marginBottom = alignY === "bottom" ? `${mY}px` : "0";
+    el.style.marginLeft = `${mX}px`;
+    el.style.marginRight = `${mX}px`;
+
     el.style.fontFamily = `"${s.font || "Inter"}", "Segoe UI", Arial, sans-serif`;
     el.style.fontSize = `${scaledPx}px`;
+    el.style.lineHeight = String(Number(s.lineHeight ?? 1.35));
     el.style.fontWeight = s.bold ? "700" : "500";
     el.style.fontStyle = s.italic ? "italic" : "normal";
     el.style.letterSpacing = `${Number(s.letterSpacing ?? 0)}px`;
-    el.style.color = s.color || "#FFFFFF";
+    el.style.color = hexToRgba(s.color || "#FFFFFF", Number(s.textOpacity ?? 1.0));
+
+    // True smooth CSS stroke outline (independent of background box!)
+    const outlineOn = s.outlineEnabled !== false && Number(s.outlineWidth ?? 2.5) > 0;
+    const strokePx = outlineOn ? Math.max(0.5, Number(s.outlineWidth ?? 2.5) * 0.95) : 0;
+    el.style.webkitTextStroke = outlineOn
+      ? `${strokePx.toFixed(1)}px ${hexToRgba(s.outlineColor || "#000000", Number(s.outlineOpacity ?? 1.0))}`
+      : "0px transparent";
+    el.style.paintOrder = "stroke fill";
+
+    // Drop shadow (independent toggle, color, opacity, offset, blur!)
+    const shadowOn = s.shadowEnabled !== false && (Number(s.shadowOffset ?? 1.5) > 0 || Number(s.shadowBlur ?? 0) > 0);
+    if (shadowOn) {
+      const sh = Number(s.shadowOffset ?? 1.5) * 1.1;
+      const bl = Number(s.shadowBlur ?? 0) * 1.6 + 1.0;
+      el.style.textShadow = `${sh.toFixed(1)}px ${sh.toFixed(1)}px ${bl.toFixed(1)}px ${hexToRgba(s.shadowColor || "#000000", Number(s.shadowOpacity ?? 0.75))}`;
+    } else {
+      el.style.textShadow = "none";
+    }
+
+    // Background box (padding + corner radius + wrap vs block)
     const pad = Number(s.boxPadding ?? 8);
     el.style.background = s.bgEnabled ? hexToRgba(s.bgColor || "#000000", Number(s.bgOpacity ?? 0.65)) : "transparent";
-    el.style.padding = s.bgEnabled ? `${Math.max(3, Math.round(pad * 0.55))}px ${Math.max(8, Math.round(pad * 1.35))}px` : "2px 8px";
-    const oc = s.outlineColor || "#000000";
-    const shadows = [];
-    if (!s.bgEnabled && outlineW > 0.05) {
-      const o = outlineW.toFixed(1);
-      shadows.push(`-${o}px -${o}px 0 ${oc}`, `${o}px -${o}px 0 ${oc}`, `-${o}px ${o}px 0 ${oc}`, `${o}px ${o}px 0 ${oc}`);
-    }
-    if (shadow > 0.05) {
-      shadows.push(`${shadow.toFixed(1)}px ${shadow.toFixed(1)}px ${(shadow * 1.4).toFixed(1)}px rgba(0,0,0,0.85)`);
-    }
-    el.style.textShadow = shadows.length ? shadows.join(", ") : "none";
+    el.style.borderRadius = `${Number(s.boxRadius ?? 6)}px`;
+    el.style.padding = s.bgEnabled ? `${Math.max(2, Math.round(pad * 0.55))}px ${Math.max(6, Math.round(pad * 1.35))}px` : "2px 8px";
+    el.style.boxDecorationBreak = s.bgEnabled && s.bgStyle === "background-box" ? "clone" : "slice";
   }
 
   function renderSubtitlesSettingsPage() {
@@ -1982,17 +1997,18 @@
       subPreviewLang = "eng";
     }
     const sampleBg = state.heroItems?.[0]?.background || state.catalogSections?.[0]?.items?.[0]?.background || "";
+    const FONTS = ["Inter", "Segoe UI", "Cairo", "Amiri", "Noto Sans Arabic", "Arial", "Tahoma", "Trebuchet MS", "Roboto", "Verdana", "Georgia", "Impact"];
     return `
-      <div class="page-pad" style="max-width:820px">
+      <div class="page-pad" style="max-width:860px">
         <div class="row-flex">
           <button class="circle-btn" data-sub="root">←</button>
           <h1 class="page-title">Subtitles &amp; Auto-Sync</h1>
         </div>
 
-        <div class="live-preview-box">
+        <div class="live-preview-box sub-preview-sticky">
           <div class="row-flex" style="justify-content:space-between;align-items:center">
-            <div class="preview-label">Live Subtitle Appearance Preview</div>
-            <button class="chip" id="setSubStyleResetBtn">Reset Style</button>
+            <div class="preview-label">Live Subtitle Preview (stays visible while editing)</div>
+            <button class="chip" id="setSubStyleResetBtn">Reset All</button>
           </div>
           <div class="sub-preview-stage" id="subPreviewStage">
             ${sampleBg ? `<img class="sub-preview-bg" src="${esc(sampleBg)}" alt="" />` : ""}
@@ -2003,7 +2019,6 @@
             </div>
             <div class="sub-preview-text" id="subPreviewText"></div>
           </div>
-          <div class="preview-label" style="margin-top:4px">One-Click Presets</div>
           <div class="chip-row">
             ${SUB_STYLE_PRESETS.map((p) => `<button type="button" class="chip" data-sub-preset="${p.id}">${esc(p.label)}</button>`).join("")}
           </div>
@@ -2021,37 +2036,90 @@
           <div class="style-grid-2">
             <label class="ctrl-col">
               <span>Font Family</span>
-              <select id="setStFont">
-                ${["Inter", "Segoe UI", "Cairo", "Arial", "Tahoma", "Trebuchet MS", "Roboto", "Verdana", "Georgia"].map((f) => `<option value="${f}" ${(st.font || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}
-              </select>
+              <select id="setStFont">${FONTS.map((f) => `<option value="${f}" ${(st.font || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}</select>
             </label>
             <label class="ctrl-col">
               <span>Text Color</span>
               <input type="color" id="setStColor" value="${esc(st.color || "#FFFFFF")}" />
             </label>
           </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Font Size</span><strong id="setStFontSizeVal">${st.fontSize}px</strong></div>
-            <div class="range-row"><input type="range" id="setStFontSize" min="24" max="90" step="2" value="${st.fontSize}" /></div>
+          <div class="style-grid-2">
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Font Size</span><strong id="setStFontSizeVal">${st.fontSize}px</strong></div>
+              <div class="range-row"><input type="range" id="setStFontSize" min="24" max="100" step="2" value="${st.fontSize}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Text Opacity</span><strong id="setStTextOpVal">${Math.round((st.textOpacity ?? 1) * 100)}%</strong></div>
+              <div class="range-row"><input type="range" id="setStTextOp" min="0.1" max="1" step="0.05" value="${st.textOpacity ?? 1}" /></div>
+            </div>
           </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Letter Spacing</span><strong id="setStSpaceVal">${Number(st.letterSpacing ?? 0)}</strong></div>
-            <div class="range-row"><input type="range" id="setStSpacing" min="-2" max="8" step="0.5" value="${Number(st.letterSpacing ?? 0)}" /></div>
+          <div class="style-grid-2">
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Letter Spacing</span><strong id="setStSpaceVal">${Number(st.letterSpacing ?? 0)}</strong></div>
+              <div class="range-row"><input type="range" id="setStSpacing" min="-2" max="8" step="0.5" value="${Number(st.letterSpacing ?? 0)}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Line Height</span><strong id="setStLHVal">${Number(st.lineHeight ?? 1.35).toFixed(2)}</strong></div>
+              <div class="range-row"><input type="range" id="setStLineHeight" min="0.9" max="1.9" step="0.05" value="${Number(st.lineHeight ?? 1.35)}" /></div>
+            </div>
           </div>
-          <div class="nuvio-row" style="padding:4px 0 0;border:0">
-            <div><strong>Bold Text</strong><div class="muted small">Heavier weight for easier readability</div></div>
-            <label class="switch"><input type="checkbox" id="setStBold" ${st.bold ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
-          <div class="nuvio-row" style="padding:4px 0 0;border:0">
-            <div><strong>Italic Text</strong><div class="muted small">Slanted subtitle text style</div></div>
-            <label class="switch"><input type="checkbox" id="setStItalic" ${st.italic ? "checked" : ""} /><span class="slider"></span></label>
+          <div class="style-grid-2">
+            <div class="nuvio-row" style="padding:4px 0;border:0"><strong>Bold</strong><label class="switch"><input type="checkbox" id="setStBold" ${st.bold ? "checked" : ""} /><span class="slider"></span></label></div>
+            <div class="nuvio-row" style="padding:4px 0;border:0"><strong>Italic</strong><label class="switch"><input type="checkbox" id="setStItalic" ${st.italic ? "checked" : ""} /><span class="slider"></span></label></div>
           </div>
         </div>
 
         <div class="nuvio-card">
-          <strong>Background, Outline &amp; Position</strong>
-          <div class="nuvio-row" style="padding:0 0 6px;border:0">
-            <div><strong>Background Box</strong><div class="muted small">Translucent box behind subtitle lines</div></div>
+          <div class="nuvio-row" style="padding:0;border:0">
+            <div><strong>Text Outline (Border)</strong><div class="muted small">Smooth stroke around every character</div></div>
+            <label class="switch"><input type="checkbox" id="setStOutlineOn" ${st.outlineEnabled !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="style-grid-3">
+            <label class="ctrl-col">
+              <span>Outline Color</span>
+              <input type="color" id="setStOutlineColor" value="${esc(st.outlineColor || "#000000")}" />
+            </label>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Width</span><strong id="setStOutWVal">${st.outlineWidth ?? 2.5}</strong></div>
+              <div class="range-row"><input type="range" id="setStOutlineWidth" min="0" max="10" step="0.5" value="${st.outlineWidth ?? 2.5}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Opacity</span><strong id="setStOutOpVal">${Math.round((st.outlineOpacity ?? 1) * 100)}%</strong></div>
+              <div class="range-row"><input type="range" id="setStOutOp" min="0.1" max="1" step="0.05" value="${st.outlineOpacity ?? 1}" /></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nuvio-card">
+          <div class="nuvio-row" style="padding:0;border:0">
+            <div><strong>Drop Shadow</strong><div class="muted small">Adds depth behind text on bright scenes</div></div>
+            <label class="switch"><input type="checkbox" id="setStShadowOn" ${st.shadowEnabled !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="style-grid-2">
+            <label class="ctrl-col">
+              <span>Shadow Color</span>
+              <input type="color" id="setStShadowColor" value="${esc(st.shadowColor || "#000000")}" />
+            </label>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Opacity</span><strong id="setStShOpVal">${Math.round((st.shadowOpacity ?? 0.75) * 100)}%</strong></div>
+              <div class="range-row"><input type="range" id="setStShOp" min="0.1" max="1" step="0.05" value="${st.shadowOpacity ?? 0.75}" /></div>
+            </div>
+          </div>
+          <div class="style-grid-2">
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Offset</span><strong id="setStShadowVal">${st.shadowOffset ?? 1.5}</strong></div>
+              <div class="range-row"><input type="range" id="setStShadow" min="0" max="8" step="0.5" value="${st.shadowOffset ?? 1.5}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Blur</span><strong id="setStShBlurVal">${st.shadowBlur ?? 0}</strong></div>
+              <div class="range-row"><input type="range" id="setStShBlur" min="0" max="8" step="0.5" value="${st.shadowBlur ?? 0}" /></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nuvio-card">
+          <div class="nuvio-row" style="padding:0;border:0">
+            <div><strong>Background Box</strong><div class="muted small">Translucent backdrop behind subtitles</div></div>
             <label class="switch"><input type="checkbox" id="setStBgEnabled" ${st.bgEnabled ? "checked" : ""} /><span class="slider"></span></label>
           </div>
           <div class="style-grid-2">
@@ -2060,35 +2128,52 @@
               <input type="color" id="setStBgColor" value="${esc(st.bgColor || "#000000")}" />
             </label>
             <label class="ctrl-col">
-              <span>Outline Color</span>
-              <input type="color" id="setStOutlineColor" value="${esc(st.outlineColor || "#000000")}" />
+              <span>Box Mode</span>
+              <select id="setStBgStyle">
+                <option value="background-box" ${st.bgStyle !== "opaque-box" ? "selected" : ""}>Wrap Text</option>
+                <option value="opaque-box" ${st.bgStyle === "opaque-box" ? "selected" : ""}>Full Block</option>
+              </select>
             </label>
           </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Box Opacity</span><strong id="setStBgOpVal">${Math.round((st.bgOpacity ?? 0.65) * 100)}%</strong></div>
-            <div class="range-row"><input type="range" id="setStBgOpacity" min="0.1" max="1" step="0.05" value="${st.bgOpacity ?? 0.65}" /></div>
+          <div class="style-grid-3">
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Opacity</span><strong id="setStBgOpVal">${Math.round((st.bgOpacity ?? 0.65) * 100)}%</strong></div>
+              <div class="range-row"><input type="range" id="setStBgOpacity" min="0.05" max="1" step="0.05" value="${st.bgOpacity ?? 0.65}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Padding</span><strong id="setStBoxPadVal">${Number(st.boxPadding ?? 8)}px</strong></div>
+              <div class="range-row"><input type="range" id="setStBoxPad" min="0" max="22" step="1" value="${Number(st.boxPadding ?? 8)}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Corners</span><strong id="setStBoxRadVal">${Number(st.boxRadius ?? 6)}px</strong></div>
+              <div class="range-row"><input type="range" id="setStBoxRad" min="0" max="20" step="1" value="${Number(st.boxRadius ?? 6)}" /></div>
+            </div>
           </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Box Padding</span><strong id="setStBoxPadVal">${Number(st.boxPadding ?? 8)}px</strong></div>
-            <div class="range-row"><input type="range" id="setStBoxPad" min="2" max="18" step="1" value="${Number(st.boxPadding ?? 8)}" /></div>
-          </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Outline Width</span><strong id="setStOutWVal">${st.outlineWidth ?? 2.5}</strong></div>
-            <div class="range-row"><input type="range" id="setStOutlineWidth" min="0" max="8" step="0.5" value="${st.outlineWidth ?? 2.5}" /></div>
-          </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Drop Shadow</span><strong id="setStShadowVal">${st.shadowOffset ?? 1.5}</strong></div>
-            <div class="range-row"><input type="range" id="setStShadow" min="0" max="6" step="0.5" value="${st.shadowOffset ?? 1.5}" /></div>
-          </div>
-          <div class="nuvio-row" style="padding:4px 0 0;border:0">
-            <div><strong>Vertical Position</strong><div class="muted small">Where subtitles sit on screen</div></div>
+        </div>
+
+        <div class="nuvio-card">
+          <strong>Position &amp; Margins</strong>
+          <div class="nuvio-row" style="padding:0;border:0">
+            <div><strong>Vertical Position</strong></div>
             <div class="chip-row">
               ${[["bottom", "Bottom"], ["center", "Center"], ["top", "Top"]].map(([val, lbl]) => `<button type="button" class="chip ${(st.alignY || "bottom") === val ? "active" : ""}" data-sub-align="${val}">${lbl}</button>`).join("")}
             </div>
           </div>
-          <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Edge Margin</span><strong id="setStMarginYVal">${st.marginY ?? 42}px</strong></div>
-            <div class="range-row"><input type="range" id="setStMarginY" min="0" max="160" step="4" value="${st.marginY ?? 42}" /></div>
+          <div class="nuvio-row" style="padding:0;border:0">
+            <div><strong>Horizontal Align</strong></div>
+            <div class="chip-row">
+              ${[["left", "Left"], ["center", "Center"], ["right", "Right"]].map(([val, lbl]) => `<button type="button" class="chip ${(st.alignX || "center") === val ? "active" : ""}" data-sub-align-x="${val}">${lbl}</button>`).join("")}
+            </div>
+          </div>
+          <div class="style-grid-2">
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Edge Margin (Vertical)</span><strong id="setStMarginYVal">${st.marginY ?? 42}px</strong></div>
+              <div class="range-row"><input type="range" id="setStMarginY" min="0" max="180" step="4" value="${st.marginY ?? 42}" /></div>
+            </div>
+            <div class="ctrl-col">
+              <div class="row-flex" style="justify-content:space-between"><span>Side Margin (Horizontal)</span><strong id="setStMarginXVal">${st.marginX ?? 22}px</strong></div>
+              <div class="range-row"><input type="range" id="setStMarginX" min="0" max="120" step="4" value="${st.marginX ?? 22}" /></div>
+            </div>
           </div>
         </div>
 
@@ -2662,7 +2747,10 @@
       bindInstant("#setStFont", () => patchSubStyle({ font: $("#setStFont").value }));
       bindInstant("#setStBold", () => patchSubStyle({ bold: $("#setStBold").checked }));
       bindInstant("#setStItalic", () => patchSubStyle({ italic: $("#setStItalic").checked }));
+      bindInstant("#setStOutlineOn", () => patchSubStyle({ outlineEnabled: $("#setStOutlineOn").checked }));
+      bindInstant("#setStShadowOn", () => patchSubStyle({ shadowEnabled: $("#setStShadowOn").checked }));
       bindInstant("#setStBgEnabled", () => patchSubStyle({ bgEnabled: $("#setStBgEnabled").checked }));
+      bindInstant("#setStBgStyle", () => patchSubStyle({ bgStyle: $("#setStBgStyle").value }));
       viewport.querySelectorAll("[data-sub-preset]").forEach((b) => {
         b.onclick = async () => {
           const preset = SUB_STYLE_PRESETS.find((p) => p.id === b.dataset.subPreset);
@@ -2678,45 +2766,31 @@
           patchSubStyle({ alignY: b.dataset.subAlign });
         };
       });
+      viewport.querySelectorAll("[data-sub-align-x]").forEach((b) => {
+        b.onclick = () => {
+          viewport.querySelectorAll("[data-sub-align-x]").forEach((x) => x.classList.toggle("active", x === b));
+          patchSubStyle({ alignX: b.dataset.subAlignX });
+        };
+      });
       const onIn = (sel, fn) => { const el = $(sel); if (el) el.oninput = fn; };
       onIn("#setStColor", () => patchSubStyle({ color: $("#setStColor").value }));
       onIn("#setStBgColor", () => patchSubStyle({ bgColor: $("#setStBgColor").value }));
       onIn("#setStOutlineColor", () => patchSubStyle({ outlineColor: $("#setStOutlineColor").value }));
-      onIn("#setStFontSize", () => {
-        const v = Number($("#setStFontSize").value);
-        $("#setStFontSizeVal").textContent = `${v}px`;
-        patchSubStyle({ fontSize: v });
-      });
-      onIn("#setStSpacing", () => {
-        const v = Number($("#setStSpacing").value);
-        $("#setStSpaceVal").textContent = String(v);
-        patchSubStyle({ letterSpacing: v });
-      });
-      onIn("#setStBgOpacity", () => {
-        const v = Number($("#setStBgOpacity").value);
-        $("#setStBgOpVal").textContent = `${Math.round(v * 100)}%`;
-        patchSubStyle({ bgOpacity: v });
-      });
-      onIn("#setStBoxPad", () => {
-        const v = Number($("#setStBoxPad").value);
-        $("#setStBoxPadVal").textContent = `${v}px`;
-        patchSubStyle({ boxPadding: v });
-      });
-      onIn("#setStOutlineWidth", () => {
-        const v = Number($("#setStOutlineWidth").value);
-        $("#setStOutWVal").textContent = String(v);
-        patchSubStyle({ outlineWidth: v });
-      });
-      onIn("#setStShadow", () => {
-        const v = Number($("#setStShadow").value);
-        $("#setStShadowVal").textContent = String(v);
-        patchSubStyle({ shadowOffset: v });
-      });
-      onIn("#setStMarginY", () => {
-        const v = Number($("#setStMarginY").value);
-        $("#setStMarginYVal").textContent = `${v}px`;
-        patchSubStyle({ marginY: v });
-      });
+      onIn("#setStShadowColor", () => patchSubStyle({ shadowColor: $("#setStShadowColor").value }));
+      onIn("#setStFontSize", () => { const v = Number($("#setStFontSize").value); $("#setStFontSizeVal").textContent = `${v}px`; patchSubStyle({ fontSize: v }); });
+      onIn("#setStTextOp", () => { const v = Number($("#setStTextOp").value); $("#setStTextOpVal").textContent = `${Math.round(v * 100)}%`; patchSubStyle({ textOpacity: v }); });
+      onIn("#setStSpacing", () => { const v = Number($("#setStSpacing").value); $("#setStSpaceVal").textContent = String(v); patchSubStyle({ letterSpacing: v }); });
+      onIn("#setStLineHeight", () => { const v = Number($("#setStLineHeight").value); $("#setStLHVal").textContent = v.toFixed(2); patchSubStyle({ lineHeight: v }); });
+      onIn("#setStOutlineWidth", () => { const v = Number($("#setStOutlineWidth").value); $("#setStOutWVal").textContent = String(v); patchSubStyle({ outlineWidth: v }); });
+      onIn("#setStOutOp", () => { const v = Number($("#setStOutOp").value); $("#setStOutOpVal").textContent = `${Math.round(v * 100)}%`; patchSubStyle({ outlineOpacity: v }); });
+      onIn("#setStShadow", () => { const v = Number($("#setStShadow").value); $("#setStShadowVal").textContent = String(v); patchSubStyle({ shadowOffset: v }); });
+      onIn("#setStShOp", () => { const v = Number($("#setStShOp").value); $("#setStShOpVal").textContent = `${Math.round(v * 100)}%`; patchSubStyle({ shadowOpacity: v }); });
+      onIn("#setStShBlur", () => { const v = Number($("#setStShBlur").value); $("#setStShBlurVal").textContent = String(v); patchSubStyle({ shadowBlur: v }); });
+      onIn("#setStBgOpacity", () => { const v = Number($("#setStBgOpacity").value); $("#setStBgOpVal").textContent = `${Math.round(v * 100)}%`; patchSubStyle({ bgOpacity: v }); });
+      onIn("#setStBoxPad", () => { const v = Number($("#setStBoxPad").value); $("#setStBoxPadVal").textContent = `${v}px`; patchSubStyle({ boxPadding: v }); });
+      onIn("#setStBoxRad", () => { const v = Number($("#setStBoxRad").value); $("#setStBoxRadVal").textContent = `${v}px`; patchSubStyle({ boxRadius: v }); });
+      onIn("#setStMarginY", () => { const v = Number($("#setStMarginY").value); $("#setStMarginYVal").textContent = `${v}px`; patchSubStyle({ marginY: v }); });
+      onIn("#setStMarginX", () => { const v = Number($("#setStMarginX").value); $("#setStMarginXVal").textContent = `${v}px`; patchSubStyle({ marginX: v }); });
       const resetStyleBtn = $("#setSubStyleResetBtn");
       if (resetStyleBtn) resetStyleBtn.onclick = async () => {
         await saveVideoPatch({ subStyle: { ...DEFAULT_SUB_STYLE } }, "Subtitle style reset!");
