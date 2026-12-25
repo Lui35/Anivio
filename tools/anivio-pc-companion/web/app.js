@@ -332,7 +332,7 @@
       const data = await anilistQuery(
         `query($userId: Int) {
           MediaListCollection(userId: $userId, type: ANIME) {
-            lists { entries { id status progress media { id idMal episodes format seasonYear genres description title { userPreferred romaji english } coverImage { extraLarge large } bannerImage averageScore } } }
+            lists { entries { id status progress updatedAt media { id idMal episodes format seasonYear genres description title { userPreferred romaji english } coverImage { extraLarge large } bannerImage averageScore } } }
           }
         }`,
         { userId: state.settings.anilistUser.id },
@@ -348,6 +348,7 @@
           }
         }
       }
+      flat.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
       state.libraryEntries = flat;
     } catch (e) { console.warn("AniList lib failed", e); }
   }
@@ -1020,8 +1021,78 @@
     `;
   }
 
+  function buildContinueWatchingItems() {
+    const out = [];
+    const seenShowKeys = new Set();
+
+    // 1. In-progress LAN / PC / Phone episodes first (exact resume timestamps)
+    for (const p of state.progressItems) {
+      if (p.completed) continue;
+      const showKey = p.anilistId ? `al:${p.anilistId}` : (p.parentMetaId || p.title);
+      if (!showKey || seenShowKeys.has(showKey)) continue;
+      seenShowKeys.add(showKey);
+      const frac = p.durationMs > 0 ? Math.min(100, Math.round((p.positionMs / p.durationMs) * 100)) : 0;
+      const tag = p.source?.includes("mobile") ? "From Phone" : (p.source === "pc-mpv" ? "MPV" : "PC");
+      out.push({
+        kind: "resume",
+        payload: p,
+        title: p.title || "Episode",
+        sub: `Ep ${p.episode || 1}${p.episodeTitle ? " · " + p.episodeTitle : ""}`,
+        tag: `${tag} · ${fmtTime(p.positionMs)}`,
+        img: p.poster || "",
+        frac,
+        updatedAt: Number(p.updatedAtMs || 0),
+      });
+    }
+
+    // 2. AniList "Watching" (CURRENT) -> show Up Next episode right in Continue Watching!
+    const watching = state.libraryEntries
+      .filter((e) => e.status === "CURRENT" && e.media)
+      .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+
+    for (const e of watching) {
+      const m = e.media;
+      const showKey = `al:${m.id}`;
+      if (seenShowKeys.has(showKey)) continue;
+      seenShowKeys.add(showKey);
+      const total = Number(m.episodes || 0);
+      const done = Number(e.progress || 0);
+      const nextEp = total > 0 ? Math.min(total, done + 1) : done + 1;
+      const frac = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      const preferPoster = state.settings.cwStyle === "poster";
+      const img = preferPoster
+        ? (m.coverImage?.extraLarge || m.coverImage?.large || m.bannerImage || "")
+        : (m.bannerImage || m.coverImage?.extraLarge || m.coverImage?.large || "");
+      const title = m.title?.userPreferred || m.title?.english || m.title?.romaji || "Untitled";
+      out.push({
+        kind: "upnext",
+        nextEp,
+        preview: {
+          id: `anilist:${m.id}`,
+          anilistId: m.id,
+          malId: m.idMal || null,
+          type: "anime",
+          name: title,
+          poster: m.coverImage?.extraLarge || m.coverImage?.large || "",
+          background: m.bannerImage || m.coverImage?.extraLarge || "",
+          description: stripHtml(m.description || ""),
+          releaseInfo: m.seasonYear ? String(m.seasonYear) : "",
+          genres: m.genres || [],
+        },
+        title,
+        sub: `Up Next · Ep ${nextEp}${total > 0 ? " / " + total : ""}`,
+        tag: done > 0 ? `Watched ${done}` : "Watching",
+        img,
+        frac,
+        updatedAt: Number(e.updatedAt || 0) * 1000,
+      });
+    }
+
+    return out.slice(0, 16);
+  }
+
   function renderHome() {
-    const cw = state.progressItems.slice(0, 12);
+    const cw = buildContinueWatchingItems();
     const showHero = state.settings.heroEnabled !== false && state.heroItems.length > 0;
     return `
       ${showHero ? `
@@ -1041,25 +1112,30 @@
             <div class="shelf-head">
               <h2 class="shelf-title">Continue Watching</h2>
             </div>
-            <div class="cw-row">
-              ${cw.map((p) => {
-                const frac = p.durationMs > 0 ? Math.min(100, Math.round((p.positionMs / p.durationMs) * 100)) : 0;
-                const tag = p.source?.includes("mobile") ? "From Phone" : (p.source === "pc-mpv" ? "MPV" : "PC");
-                const cwCls = `style-${state.settings.cwStyle || "wide"}`;
-                return `
-                  <div class="cw-card ${cwCls}" data-resume='${esc(JSON.stringify(p))}'>
-                    <div class="cw-media">
-                      <img src="${esc(p.poster || "")}" alt="" />
-                      <span class="cw-top-tag">${esc(tag)} · ${fmtTime(p.positionMs)}</span>
-                      <div class="cw-overlay">
-                        <div class="cw-title">${esc(p.title || "Episode")}</div>
-                        <div class="cw-sub">Ep ${esc(p.episode || 1)}${p.episodeTitle ? " · " + esc(p.episodeTitle) : ""}</div>
-                        <div class="prog-track"><span style="width:${frac}%"></span></div>
+            <div class="row-wrap">
+              <button class="row-scroll-btn left" data-row-scroll="CW:-1">‹</button>
+              <div class="cw-row" id="shelfRowCW">
+                ${cw.map((item) => {
+                  const cwCls = `style-${state.settings.cwStyle || "wide"}`;
+                  const attr = item.kind === "resume"
+                    ? `data-resume='${esc(JSON.stringify(item.payload))}'`
+                    : `data-upnext='${esc(JSON.stringify({ preview: item.preview, nextEp: item.nextEp }))}'`;
+                  return `
+                    <div class="cw-card ${cwCls}" ${attr}>
+                      <div class="cw-media">
+                        <img src="${esc(item.img)}" alt="" />
+                        <span class="cw-top-tag">${esc(item.tag)}</span>
+                        <div class="cw-overlay">
+                          <div class="cw-title">${esc(item.title)}</div>
+                          <div class="cw-sub">${esc(item.sub)}</div>
+                          <div class="prog-track"><span style="width:${item.frac}%"></span></div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                `;
-              }).join("")}
+                  `;
+                }).join("")}
+              </div>
+              <button class="row-scroll-btn right" data-row-scroll="CW:1">›</button>
             </div>
           </section>
         ` : ""}
@@ -1739,6 +1815,12 @@
   function bindViewEvents() {
     viewport.querySelectorAll("[data-preview]").forEach((el) => {
       el.onclick = () => openDetails(JSON.parse(el.dataset.preview));
+    });
+    viewport.querySelectorAll("[data-upnext]").forEach((el) => {
+      el.onclick = () => {
+        const d = JSON.parse(el.dataset.upnext);
+        openDetails(d.preview, d.nextEp);
+      };
     });
     viewport.querySelectorAll("[data-resume]").forEach((el) => {
       el.onclick = () => {
