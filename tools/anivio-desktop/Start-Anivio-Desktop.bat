@@ -9,4 +9,4 @@ if errorlevel 1 (
     exit /b 1
 )
 :launch
-start "" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0"
+start "" "node_modules\electron\dist\electron.exe" .
