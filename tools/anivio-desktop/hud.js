@@ -13,7 +13,10 @@
     autoSkipIntro: false,
     autoSkipOutro: false,
     autoSkipRecap: false,
+    autoSkipTypes: [],
+    showTimelineSegments: true,
     showNextAtOutro: true,
+    nextEpisodeInfo: null,
     hasNext: false,
     playbackSpeed: 1,
     subStyle: {
@@ -27,6 +30,9 @@
   let dragging = false;
   let selectedExternalUrl = null;
   let syncedUrl = null;
+  let syncState = "idle"; // idle | loading | syncing | synced | failed | off
+  let syncOffsetSec = 0;
+  let syncErrorMsg = "";
   let currentSubDelay = 0;
   let subsOpen = false;
   let audioOpen = false;
@@ -34,6 +40,10 @@
   let showRemaining = false;
   let aspectIdx = 0;
   let speedIdx = 1;
+  let nextCardDismissed = false;
+  let lastSubModalSig = "";
+  let lastAudioSig = "";
+  let subBusy = false;
   const autoSkipped = new Set();
 
   function esc(s) {
@@ -42,18 +52,24 @@
 
   function langName(raw) {
     const s = String(raw || "").trim();
+    const low = s.toLowerCase().replace(/_/g, "-");
+    const base = low.split("-")[0];
     const m = {
       en: "English", eng: "English", english: "English",
-      ar: "Arabic", ara: "Arabic", arabic: "Arabic",
+      ar: "Arabic", ara: "Arabic", arb: "Arabic", arabic: "Arabic", "عربي": "Arabic", "العربية": "Arabic",
       ja: "Japanese", jpn: "Japanese", japanese: "Japanese",
-      es: "Spanish", spa: "Spanish",
-      fr: "French", fre: "French", fra: "French",
-      de: "German", ger: "German", deu: "German",
-      pt: "Portuguese", por: "Portuguese", pob: "Portuguese (BR)",
-      it: "Italian", ita: "Italian", ru: "Russian", rus: "Russian",
-      ko: "Korean", kor: "Korean", tr: "Turkish", tur: "Turkish",
+      es: "Spanish", spa: "Spanish", spanish: "Spanish",
+      fr: "French", fre: "French", fra: "French", french: "French",
+      de: "German", ger: "German", deu: "German", german: "German",
+      pt: "Portuguese", por: "Portuguese", pob: "Portuguese (BR)", "pt-br": "Portuguese (BR)", portuguese: "Portuguese",
+      it: "Italian", ita: "Italian", italian: "Italian",
+      ru: "Russian", rus: "Russian", russian: "Russian",
+      ko: "Korean", kor: "Korean", korean: "Korean",
+      zh: "Chinese", zho: "Chinese", chi: "Chinese", chinese: "Chinese",
+      tr: "Turkish", tur: "Turkish", turkish: "Turkish",
+      id: "Indonesian", ind: "Indonesian", indonesian: "Indonesian",
     };
-    return m[s.toLowerCase()] || (s || "Other");
+    return m[low] || m[base] || (s || "Other");
   }
 
   function fmt(sec) {
@@ -72,11 +88,38 @@
     }
   }
 
-  function setSyncMsg(msg, isErr = false) {
+  function setSyncMsg(msg, tone = "") {
     for (const id of ["#syncStatusTxt", "#syncStatusStyle"]) {
       const el = $(id);
-      if (el) { el.textContent = msg || ""; el.classList.toggle("err", Boolean(isErr)); }
+      if (el) {
+        el.textContent = msg || "";
+        el.classList.remove("err", "warn", "busy", "muted");
+        if (tone === true) el.classList.add("err");
+        else if (tone) el.classList.add(tone);
+      }
     }
+  }
+
+  function audioSig() {
+    const aud = (lastState.tracks || []).filter((t) => t.type === "audio");
+    return `${lastState.aid}|${aud.map((t) => `${t.id}:${t.lang}:${t.title}`).join(",")}`;
+  }
+
+  function subModalSig() {
+    const emb = (lastState.tracks || []).filter((t) => t.type === "sub" && !t.external);
+    const extLen = (initCfg.externalSubs || []).length;
+    return [
+      lastState.sid,
+      selectedLang,
+      selectedExternalUrl || "",
+      syncedUrl || "",
+      syncState,
+      syncOffsetSec,
+      syncErrorMsg,
+      subBusy ? 1 : 0,
+      extLen,
+      emb.map((t) => `${t.id}:${t.lang}:${t.title}`).join(","),
+    ].join("|");
   }
 
   function syncStyleControls(st) {
@@ -105,23 +148,60 @@
     cmd("setSubStyle", { style: patch });
   }
 
+  function renderA4kPill() {
+    const btn = $("#a4kToggleBtn");
+    if (!btn) return;
+    const on = Boolean(initCfg.anime4kEnabled);
+    btn.classList.toggle("active", on);
+    btn.classList.toggle("off", !on);
+    btn.textContent = on ? "✦ Anime4K" : "Anime4K: Off";
+  }
+
   function renderSkipMarkers(dur) {
     if (!dur) return;
+    if (initCfg.showTimelineSegments === false) {
+      $("#skipLayer").innerHTML = "";
+      return;
+    }
     $("#skipLayer").innerHTML = (initCfg.skipIntervals || []).map((iv) => {
       const left = Math.max(0, (iv.start / dur) * 100);
       const width = Math.max(0.4, ((iv.end - iv.start) / dur) * 100);
-      return `<span class="skip-mark ${iv.type === "outro" ? "outro" : ""}" style="left:${left}%;width:${width}%"></span>`;
+      const cls = String(iv.type || "intro").toLowerCase();
+      return `<span class="skip-mark ${esc(cls)}" style="left:${left}%;width:${width}%"></span>`;
     }).join("");
+  }
+
+  function skipLabelFor(type) {
+    const t = String(type || "").toLowerCase();
+    if (t === "recap") return "Skip Recap";
+    if (t === "outro" || t === "mixed-ed") return "Skip Outro";
+    if (t === "movie-credits") return "Skip Credits";
+    if (t === "preview") return "Skip Preview";
+    if (t === "post-credits") return "Skip Post-Credits";
+    return "Skip Intro";
+  }
+
+  function shouldAutoSkipType(type) {
+    const t = String(type || "").toLowerCase();
+    const list = Array.isArray(initCfg.autoSkipTypes) ? initCfg.autoSkipTypes : [];
+    if (list.includes(t)) return true;
+    if ((t === "intro" || t === "mixed-op") && initCfg.autoSkipIntro) return true;
+    if ((t === "outro" || t === "mixed-ed" || t === "movie-credits") && initCfg.autoSkipOutro) return true;
+    if (t === "recap" && initCfg.autoSkipRecap) return true;
+    return false;
   }
 
   function setAudioOpen(open) {
     audioOpen = open;
     $("#audioDropdown").classList.toggle("hidden", !audioOpen);
-    if (audioOpen) renderAudioDropdown();
+    if (audioOpen) { lastAudioSig = ""; renderAudioDropdown(); }
     wake();
   }
 
   function renderAudioDropdown() {
+    const sig = audioSig();
+    if (sig === lastAudioSig) return;
+    lastAudioSig = sig;
     const aud = (lastState.tracks || []).filter((t) => t.type === "audio");
     const box = $("#audioDropdown");
     box.innerHTML = aud.length
@@ -142,13 +222,57 @@
     $("#subsBackdrop").classList.toggle("hidden", !subsOpen);
     if (subsOpen) {
       setAudioOpen(false);
+      lastSubModalSig = "";
       renderSubsModal();
     }
     wake();
   }
 
+  async function runAutoSync() {
+    if (!selectedExternalUrl || subBusy) {
+      if (!selectedExternalUrl) setSyncMsg("Pick an add-on subtitle first.", "warn");
+      return;
+    }
+    subBusy = true;
+    syncState = "syncing";
+    syncErrorMsg = "";
+    setSyncMsg("⟳ Auto-syncing with embedded track via FFmpeg…", "busy");
+    $("#autoSyncBtn").disabled = true;
+    $("#tracksAutoSyncBtn").disabled = true;
+    renderSubsModal();
+    const res = await cmd("autoSyncSub", { url: selectedExternalUrl });
+    subBusy = false;
+    $("#autoSyncBtn").disabled = false;
+    $("#tracksAutoSyncBtn").disabled = false;
+    if (res?.ok) {
+      syncedUrl = selectedExternalUrl;
+      syncState = "synced";
+      syncOffsetSec = res.offsetSec;
+      currentSubDelay = res.offsetSec;
+      $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
+      const pct = Math.round((res.confidence || 0) * 100);
+      const trackNote = res.trackLabel ? ` · ${res.trackLabel}` : "";
+      setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match${trackNote})`);
+    } else {
+      syncState = "failed";
+      syncErrorMsg = res?.error || "Could not find a confident match.";
+      setSyncMsg(`⚠ Auto-sync failed: ${syncErrorMsg}`, "warn");
+    }
+    renderSubsModal();
+  }
+
   function renderSubsModal() {
-    const embedded = (lastState.tracks || []).filter((t) => t.type === "sub");
+    const sig = subModalSig();
+    if (sig === lastSubModalSig) return;
+    lastSubModalSig = sig;
+
+    const langPane = $("#subLangPane");
+    const tracksScroll = $("#subsList");
+    const prevLangScroll = langPane.scrollTop;
+    const prevTrackScroll = tracksScroll.scrollTop;
+
+    // IMPORTANT: filter out external tracks so loaded add-on subtitles NEVER appear under Built-in!
+    const embedded = (lastState.tracks || []).filter((t) => t.type === "sub" && !t.external);
     const ext = initCfg.externalSubs || [];
     const curSid = lastState.sid;
 
@@ -171,8 +295,8 @@
       selectedLang = langs[0] || "English";
     }
 
-    $("#subLangPane").innerHTML =
-      `<button class="lang-item ${!curSid || curSid === false ? "active" : ""}" data-sub-off="1"><span>Off</span><span class="lang-cnt">–</span></button>` +
+    langPane.innerHTML =
+      `<button class="lang-item ${(!curSid || curSid === false) && !selectedExternalUrl ? "active" : ""}" data-sub-off="1"><span>Off</span><span class="lang-cnt">–</span></button>` +
       langs.map((l) => `
         <button class="lang-item ${selectedLang === l ? "active" : ""}" data-pick-lang="${esc(l)}">
           <span>${esc(l)}</span>
@@ -180,16 +304,18 @@
         </button>
       `).join("");
 
-    $("#subLangPane").querySelectorAll("[data-sub-off]").forEach((b) => {
+    langPane.querySelectorAll("[data-sub-off]").forEach((b) => {
       b.onclick = () => {
         selectedExternalUrl = null;
         syncedUrl = null;
+        syncState = "idle";
+        syncErrorMsg = "";
         setSyncMsg("");
         cmd("setSubTrack", { id: null });
         renderSubsModal();
       };
     });
-    $("#subLangPane").querySelectorAll("[data-pick-lang]").forEach((b) => {
+    langPane.querySelectorAll("[data-pick-lang]").forEach((b) => {
       b.onclick = () => { selectedLang = b.dataset.pickLang; renderSubsModal(); };
     });
 
@@ -211,11 +337,18 @@
       html += fExt.map((s) => {
         const idx = ext.indexOf(s);
         const sel = selectedExternalUrl === s.url;
+        let statusChip = "";
+        if (sel) {
+          if (syncState === "loading") statusChip = `<span class="synced-chip busy">Loading…</span>`;
+          else if (syncState === "syncing") statusChip = `<span class="synced-chip busy">Syncing…</span>`;
+          else if (syncState === "synced" && syncedUrl === s.url) statusChip = `<span class="synced-chip">✓ ${syncOffsetSec >= 0 ? "+" : ""}${syncOffsetSec.toFixed(1)}s</span>`;
+          else if (syncState === "failed") statusChip = `<span class="synced-chip warn">Not synced</span>`;
+        }
         return `
-          <button class="sub-opt ${sel ? "active" : ""}" data-ext-sub="${idx}">
+          <button class="sub-opt ${sel ? "active" : ""}" data-ext-sub="${idx}" ${subBusy ? "disabled" : ""}>
             <span>${esc(s.label)}</span>
             <span class="sub-badges">
-              ${sel && syncedUrl === s.url ? `<span class="synced-chip">Auto synced</span>` : ""}
+              ${statusChip}
               <span class="sub-tag">${esc(s.addonName || "ADDON")}</span>
               ${sel ? "✓" : ""}
             </span>
@@ -227,62 +360,104 @@
       html = `<div style="padding:18px;color:#969ca3;font-size:13px">No subtitles found for ${esc(selectedLang)}.</div>`;
     }
 
-    const host = $("#subsList");
-    host.innerHTML = html;
+    tracksScroll.innerHTML = html;
+    langPane.scrollTop = prevLangScroll;
+    tracksScroll.scrollTop = prevTrackScroll;
 
-    host.querySelectorAll("[data-emb-sub]").forEach((btn) => {
+    tracksScroll.querySelectorAll("[data-emb-sub]").forEach((btn) => {
       btn.onclick = () => {
+        if (subBusy) return;
         selectedExternalUrl = null;
         syncedUrl = null;
+        syncState = "idle";
+        syncErrorMsg = "";
         setSyncMsg("");
         cmd("setSubTrack", { id: Number(btn.dataset.embSub) });
         renderSubsModal();
       };
     });
 
-    host.querySelectorAll("[data-ext-sub]").forEach((btn) => {
+    tracksScroll.querySelectorAll("[data-ext-sub]").forEach((btn) => {
       btn.onclick = async () => {
+        if (subBusy) return;
         const sub = ext[Number(btn.dataset.extSub)];
         if (!sub) return;
+        subBusy = true;
         selectedExternalUrl = sub.url;
         syncedUrl = null;
-        setSyncMsg(initCfg.autoSyncSubs ? "Loading & auto-syncing…" : "Loading subtitle…");
+        syncErrorMsg = "";
+        syncState = initCfg.autoSyncSubs ? "syncing" : "loading";
+        setSyncMsg(initCfg.autoSyncSubs ? "⟳ Loading & auto-syncing with FFmpeg…" : "Loading subtitle…", "busy");
         renderSubsModal();
+
         const res = await cmd("addExternalSub", {
           url: sub.url, title: sub.label, lang: sub.lang || "eng",
           autoSync: Boolean(initCfg.autoSyncSubs),
         });
+        subBusy = false;
+
         if (!res?.ok) {
-          setSyncMsg(res?.error || "Failed to load subtitle.", true);
+          syncState = "failed";
+          syncErrorMsg = res?.error || "Failed to load subtitle.";
+          setSyncMsg(`✕ ${syncErrorMsg}`, "err");
         } else if (res.synced) {
           syncedUrl = sub.url;
+          syncState = "synced";
+          syncOffsetSec = res.offsetSec;
           currentSubDelay = res.offsetSec;
           $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
-          setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s)`);
-        } else if (initCfg.autoSyncSubs && res.error) {
-          setSyncMsg(`Loaded · ${res.error}`, true);
+          const pct = Math.round((res.confidence || 0) * 100);
+          setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match)`);
+        } else if (res.skippedAutoSync) {
+          syncState = "off";
+          setSyncMsg("Loaded · Auto-sync is off — click Auto Sync or enable in Settings", "muted");
         } else {
-          setSyncMsg("");
+          syncState = "failed";
+          syncErrorMsg = res.error || "Could not find a confident timing match.";
+          setSyncMsg(`⚠ Loaded · Auto-sync failed: ${syncErrorMsg}`, "warn");
         }
         renderSubsModal();
       };
     });
 
-    $("#autoSyncBtn").disabled = !selectedExternalUrl;
+    $("#autoSyncBtn").disabled = !selectedExternalUrl || subBusy;
+    const trkBtn = $("#tracksAutoSyncBtn");
+    trkBtn.classList.toggle("hidden", !selectedExternalUrl);
+    trkBtn.disabled = subBusy;
   }
 
   window.anivioHud.onInit((cfg) => {
     initCfg = { ...initCfg, ...cfg };
     autoSkipped.clear();
+    nextCardDismissed = false;
     selectedExternalUrl = null;
     syncedUrl = null;
+    syncState = "idle";
+    syncErrorMsg = "";
+    subBusy = false;
     selectedLang = null;
     currentSubDelay = 0;
+    lastSubModalSig = "";
+    lastAudioSig = "";
     setSubsOpen(false);
     setAudioOpen(false);
     setSyncMsg("");
     $("#hudTitle").textContent = cfg.title || "Anivio";
     $("#hudSub").textContent = cfg.subtitle || "";
+    const ne = cfg.nextEpisodeInfo;
+    if (ne) {
+      $("#necThumb").src = ne.thumbnail || "";
+      $("#necEpBadge").textContent = `EP ${ne.episode || ""}`;
+      $("#necTitle").textContent = ne.title || `Episode ${ne.episode || ""}`;
+      const fTag = $("#necFillerTag");
+      if (ne.isFiller || ne.isRecap) {
+        fTag.textContent = ne.isRecap && !ne.isFiller ? "Recap" : "Filler";
+        fTag.classList.remove("hidden");
+      } else {
+        fTag.classList.add("hidden");
+      }
+    }
+    $("#nextEpCard").classList.add("hidden");
     const sp = Number(cfg.playbackSpeed || 1);
     speedIdx = Math.max(0, SPEEDS.indexOf(sp));
     $("#speedBtn").textContent = `${sp}×`;
@@ -290,6 +465,7 @@
     if (cfg.subStyle) syncStyleControls(cfg.subStyle);
     $("#subDelayVal").textContent = "0.0s";
     $("#nextBtn").classList.toggle("hidden", !cfg.hasNext);
+    renderA4kPill();
     wake();
   });
 
@@ -319,23 +495,31 @@
 
     const cur = st.position || 0, dur = st.duration || 0;
     const active = (initCfg.skipIntervals || []).find((iv) => cur >= iv.start && cur < iv.end - 1);
-    const skipBtn = $("#skipBtn"), nextFloat = $("#nextFloatBtn");
+    const skipBtn = $("#skipBtn");
+    const nextCard = $("#nextEpCard");
+    const isOutroActive = active && ["outro", "mixed-ed", "movie-credits"].includes(String(active.type).toLowerCase());
     if (active) {
       const k = `${active.type}:${Math.round(active.start)}`;
-      const auto =
-        (active.type === "intro" && initCfg.autoSkipIntro) ||
-        (active.type === "outro" && initCfg.autoSkipOutro) ||
-        (active.type === "recap" && initCfg.autoSkipRecap);
-      if (auto && !autoSkipped.has(k)) { autoSkipped.add(k); cmd("seek", { seconds: active.end }); return; }
-      $("#skipLbl").textContent = active.type === "intro" ? "Skip Intro" : (active.type === "outro" ? "Skip Outro" : "Skip Recap");
+      if (shouldAutoSkipType(active.type) && !autoSkipped.has(k)) {
+        autoSkipped.add(k);
+        cmd("seek", { seconds: active.end });
+        return;
+      }
+      $("#skipLbl").textContent = skipLabelFor(active.type);
+      $("#skipDot").className = `skip-dot ${String(active.type || "intro").toLowerCase()}`;
       $("#skipProv").textContent = active.provider || "";
       skipBtn.onclick = () => cmd("seek", { seconds: active.end });
       skipBtn.classList.remove("hidden");
-      nextFloat.classList.toggle("hidden", !(initCfg.hasNext && initCfg.showNextAtOutro && active.type === "outro"));
     } else {
       skipBtn.classList.add("hidden");
-      nextFloat.classList.toggle("hidden", !(initCfg.hasNext && initCfg.showNextAtOutro && dur > 60 && cur >= dur - 25));
     }
+    const shouldShowNextCard = Boolean(
+      initCfg.hasNext &&
+      initCfg.showNextAtOutro !== false &&
+      !nextCardDismissed &&
+      (isOutroActive || (dur > 60 && cur >= dur - 25))
+    );
+    nextCard.classList.toggle("hidden", !shouldShowNextCard);
   });
 
   // Listeners
@@ -359,7 +543,14 @@
   $("#timeTxt").onclick = () => { showRemaining = !showRemaining; };
   $("#watchedBtn").onclick = () => cmd("markWatched");
   $("#nextBtn").onclick = () => cmd("nextEpisode");
-  $("#nextFloatBtn").onclick = () => cmd("nextEpisode");
+  $("#necPlayBtn").onclick = () => cmd("nextEpisode");
+  $("#necCloseBtn").onclick = () => { nextCardDismissed = true; $("#nextEpCard").classList.add("hidden"); };
+  $("#a4kToggleBtn").onclick = () => {
+    const next = !Boolean(initCfg.anime4kEnabled);
+    initCfg.anime4kEnabled = next;
+    renderA4kPill();
+    cmd("setAnime4k", { enabled: next, preset: initCfg.anime4kPreset || "ULTRA" });
+  };
   $("#aspectBtn").onclick = () => { aspectIdx = (aspectIdx + 1) % ASPECTS.length; cmd("setAspect", { mode: ASPECTS[aspectIdx] }); };
   $("#speedBtn").onclick = () => {
     speedIdx = (speedIdx + 1) % SPEEDS.length;
@@ -390,22 +581,8 @@
     };
   });
   $("#subDelayReset").onclick = () => { currentSubDelay = 0; $("#subDelayVal").textContent = "0.0s"; cmd("setSubDelay", { seconds: 0 }); };
-  $("#autoSyncBtn").onclick = async () => {
-    if (!selectedExternalUrl) return setSyncMsg("Pick an add-on subtitle first.", true);
-    $("#autoSyncBtn").disabled = true;
-    setSyncMsg("Analyzing embedded track with FFmpeg…");
-    const res = await cmd("autoSyncSub", { url: selectedExternalUrl });
-    $("#autoSyncBtn").disabled = false;
-    if (res?.ok) {
-      syncedUrl = selectedExternalUrl;
-      currentSubDelay = res.offsetSec;
-      $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
-      setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${Math.round((res.confidence || 0) * 100)}%)`);
-      renderSubsModal();
-    } else {
-      setSyncMsg(res?.error || "Could not find a confident match.", true);
-    }
-  };
+  $("#autoSyncBtn").onclick = runAutoSync;
+  $("#tracksAutoSyncBtn").onclick = runAutoSync;
 
   // Full Subtitle Styling Listeners
   $("#stFont").onchange = (e) => pushStylePatch({ font: e.target.value });

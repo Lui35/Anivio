@@ -232,6 +232,8 @@ class SharedStateStore:
             "autoSkipIntro": False,
             "autoSkipOutro": False,
             "autoSkipRecap": False,
+            "autoSkipTypes": [],
+            "showTimelineSegments": True,
             "showNextAtOutro": True,
             "skipIntroEnabled": True,
             "animeSkipEnabled": False,
@@ -471,6 +473,8 @@ class SharedStateStore:
             "autoSkipIntro",
             "autoSkipOutro",
             "autoSkipRecap",
+            "autoSkipTypes",
+            "showTimelineSegments",
             "showNextAtOutro",
             "skipIntroEnabled",
             "animeSkipEnabled",
@@ -882,11 +886,84 @@ def _compute_best_offset_sec(ref_starts: list[float], target_starts: list[float]
     return round(best_fine, 3), round(confidence, 3)
 
 
+def _pick_reference_sub_stream(
+    stream_url: str,
+    headers: Optional[dict[str, str]] = None,
+    preferred_index: int = -1,
+) -> tuple[Optional[int], str, Optional[str]]:
+    """Probe subtitle streams and select the best text-based dialogue track for auto-sync."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return (preferred_index if preferred_index >= 0 else 0), "", None
+
+    cmd = [
+        ffprobe_bin, "-v", "error",
+        "-analyzeduration", "1500000", "-probesize", "2000000",
+        "-select_streams", "s",
+        "-show_entries", "stream=codec_name:stream_tags=language,title:stream_disposition=default,forced",
+        "-of", "json",
+    ]
+    if headers:
+        hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
+        if hdr:
+            cmd.extend(["-headers", hdr])
+    cmd.append(stream_url)
+
+    kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(cmd, timeout=8.0, **kwargs)
+        data = json.loads(proc.stdout.decode("utf-8", errors="replace") or "{}")
+    except Exception:
+        return (preferred_index if preferred_index >= 0 else 0), "", None
+
+    streams = data.get("streams") or []
+    if not streams:
+        return None, "", "Video has no embedded subtitle tracks to sync against."
+
+    image_codecs = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "pgssub", "xsub")
+    text_candidates: list[tuple[int, int, str]] = []
+    for idx, st in enumerate(streams):
+        codec = str(st.get("codec_name") or "").lower()
+        if any(ic in codec for ic in image_codecs):
+            continue
+        tags = st.get("tags") or {}
+        disp = st.get("disposition") or {}
+        lang = str(tags.get("language") or "").lower()
+        title = str(tags.get("title") or "")
+        tlow = title.lower()
+        score = 0
+        if preferred_index >= 0 and idx == preferred_index:
+            score += 40
+        if lang.startswith(("en", "eng")):
+            score += 50
+        elif lang.startswith(("ar", "ara")):
+            score += 30
+        elif not lang or lang == "und":
+            score += 10
+        if disp.get("default"):
+            score += 15
+        if disp.get("forced") or any(w in tlow for w in ("forced", "sign", "song")):
+            score -= 40
+        if any(w in tlow for w in ("dialogue", "full", "normal")):
+            score += 20
+        label = title or (lang.upper() if lang else f"Track {idx + 1}")
+        text_candidates.append((score, idx, label))
+
+    if not text_candidates:
+        return None, "", "Video only has image-based (PGS/VobSub) subtitles — cannot auto-sync text timing."
+
+    text_candidates.sort(key=lambda x: (-x[0], x[1]))
+    _, best_idx, best_label = text_candidates[0]
+    return best_idx, best_label, None
+
+
 def auto_sync_subtitle_to_stream(
     stream_url: str,
     subtitle_url: str,
     headers: Optional[dict[str, str]] = None,
-    sub_stream_index: int = 0,
+    sub_stream_index: int = -1,
     timeout: float = 28.0,
 ) -> dict[str, Any]:
     """Compare an external add-on subtitle against the video's embedded subtitle track using FFmpeg."""
@@ -899,7 +976,10 @@ def auto_sync_subtitle_to_stream(
         code, _, raw_sub = proxy_fetch(subtitle_url, accept="*/*", timeout=15.0)
         if code not in range(200, 300):
             return {"ok": False, "error": f"Failed to download subtitle (HTTP {code})"}
-        sub_text = raw_sub.decode("utf-8-sig", errors="replace")
+        try:
+            sub_text = raw_sub.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            sub_text = raw_sub.decode("cp1256", errors="replace")
     except Exception as exc:
         return {"ok": False, "error": f"Subtitle download failed: {exc}"}
 
@@ -907,16 +987,21 @@ def auto_sync_subtitle_to_stream(
     if len(target_starts) < 8:
         return {"ok": False, "error": "Selected subtitle has too few dialogue lines."}
 
-    # 2. Extract embedded reference subtitle timings from stream via FFmpeg (first ~15 min max for speed)
+    # 2. Pick the best embedded text-based subtitle track (skip PGS/VobSub image tracks!)
+    picked_idx, track_label, pick_err = _pick_reference_sub_stream(stream_url, headers, sub_stream_index)
+    if picked_idx is None:
+        return {"ok": False, "error": pick_err or "No readable embedded subtitle track found."}
+
+    # 3. Extract embedded reference subtitle timings via FFmpeg (first ~7 min is plenty & 2x faster)
     cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
     if headers:
         hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
         if hdr:
             cmd.extend(["-headers", hdr])
     cmd.extend([
-        "-t", "900",
+        "-t", "420",
         "-i", stream_url,
-        "-map", f"0:s:{sub_stream_index}",
+        "-map", f"0:s:{picked_idx}",
         "-f", "srt",
         "-",
     ])
@@ -936,7 +1021,7 @@ def auto_sync_subtitle_to_stream(
     ref_text = proc.stdout.decode("utf-8-sig", errors="replace")
     ref_starts = _parse_srt_starts(ref_text)
     if len(ref_starts) < 8:
-        return {"ok": False, "error": "Embedded reference track has too few cues."}
+        return {"ok": False, "error": f"Embedded track ({track_label or picked_idx}) has too few dialogue cues."}
 
     offset_sec, confidence = _compute_best_offset_sec(ref_starts, target_starts)
     if confidence < 0.25:
@@ -944,6 +1029,7 @@ def auto_sync_subtitle_to_stream(
             "ok": False,
             "offsetSec": 0.0,
             "confidence": confidence,
+            "trackLabel": track_label,
             "error": "Could not find a confident timing match.",
         }
 
@@ -954,6 +1040,7 @@ def auto_sync_subtitle_to_stream(
         "confidence": confidence,
         "refCues": len(ref_starts),
         "targetCues": len(target_starts),
+        "trackLabel": track_label,
     }
 
 

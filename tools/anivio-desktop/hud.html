@@ -19,6 +19,7 @@
         <div class="sub" id="hudSub"></div>
       </div>
       <div class="top-actions">
+        <button class="icon-pill a4k-pill" id="a4kToggleBtn" title="Toggle Anime4K On/Off (change preset in Settings)">✦ Anime4K</button>
         <button class="icon-pill" id="speedBtn" title="Playback Speed">1×</button>
         <button class="icon-action" id="watchedBtn" title="Mark Watched">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -42,13 +43,31 @@
       </button>
     </div>
 
-    <!-- Floating Skip / Next Episode -->
+    <!-- Floating Skip Button & Mobile-Replica Next Episode Card -->
     <div class="float-actions">
       <button class="skip-btn hidden" id="skipBtn">
+        <span class="skip-dot" id="skipDot"></span>
         <span id="skipLbl">Skip Intro</span>
         <span class="skip-prov" id="skipProv"></span>
       </button>
-      <button class="next-btn hidden" id="nextFloatBtn">Next Episode →</button>
+
+      <div class="next-ep-card hidden" id="nextEpCard">
+        <div class="nec-thumb-wrap">
+          <img id="necThumb" src="" alt="" />
+          <span class="nec-ep-badge" id="necEpBadge">EP</span>
+        </div>
+        <div class="nec-body">
+          <div class="nec-eyebrow">
+            <span>Next Episode</span>
+            <span class="nec-filler-tag hidden" id="necFillerTag">Filler</span>
+          </div>
+          <div class="nec-title" id="necTitle">Episode</div>
+          <div class="nec-actions">
+            <button class="nec-play-btn" id="necPlayBtn">▶ Play Next</button>
+            <button class="nec-close-btn" id="necCloseBtn" title="Dismiss">✕</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Bottom Bar -->
@@ -112,7 +131,10 @@
           <div class="lang-pane" id="subLangPane"></div>
           <div class="tracks-pane">
             <div class="tracks-scroll" id="subsList"></div>
-            <div class="sync-status" id="syncStatusTxt"></div>
+            <div class="tracks-footer">
+              <div class="sync-status" id="syncStatusTxt"></div>
+              <button class="chip-btn hidden" id="tracksAutoSyncBtn">⟳ Auto Sync</button>
+            </div>
           </div>
         </div>
 

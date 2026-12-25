@@ -44,6 +44,8 @@
       autoSkipIntro: false,
       autoSkipOutro: false,
       autoSkipRecap: false,
+      autoSkipTypes: [],
+      showTimelineSegments: true,
       showNextAtOutro: true,
       playbackSpeed: 1,
       heroEnabled: true,
@@ -679,7 +681,7 @@
       );
     }
 
-    // 3. AniSkip (MAL ID)
+    // 3. AniSkip (MAL ID) — keep exact segment type (op -> intro, mixed-op, ed -> outro, mixed-ed, recap)
     if (malId) {
       const aniUrl = `https://api.aniskip.com/v2/skip-times/${encodeURIComponent(malId)}/${ep}?types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed&episodeLength=${dur}`;
       tasks.push(
@@ -688,7 +690,9 @@
             const iv = r?.interval;
             if (!iv || typeof iv.startTime !== "number" || typeof iv.endTime !== "number" || iv.endTime <= iv.startTime) continue;
             const rawType = String(r.skipType || "").toLowerCase();
-            const type = rawType.includes("op") ? "intro" : (rawType.includes("ed") ? "outro" : (rawType.includes("recap") ? "recap" : "intro"));
+            const type = rawType === "op" ? "intro"
+              : rawType === "ed" ? "outro"
+              : rawType;
             intervals.push({ start: iv.startTime, end: iv.endTime, type, provider: "AniSkip" });
           }
         }).catch(() => {})
@@ -918,11 +922,31 @@
   async function startWebPlayer(stream, meta, video, epNum, startSeconds = 0, useAnime4k = state.settings.anime4kEnabled) {
     // Inside Anivio Desktop, always use embedded lossless MPV with live Anime4K, subs & AutoSync HUD!
     if (window.anivioDesktop?.isDesktop) {
+      if (!meta._mappings && meta?.id) {
+        const maps = await resolveAnimeMappings(meta.id).catch(() => ({}));
+        meta = { ...meta, _mappings: maps, anilistId: meta.anilistId || maps?.anilist_id || null, malId: meta.malId || maps?.mal_id || null };
+      }
       const [skipIntervals, externalSubs] = await Promise.all([
         fetchSkipIntervals(meta, video, epNum, 0).catch(() => []),
         fetchAddonSubtitles(meta, video, epNum).catch(() => []),
       ]);
-      const totalEps = (meta.videos || []).length || meta.episodes || 0;
+      const videos = Array.isArray(meta.videos) ? meta.videos : [];
+      const totalEps = videos.length || meta.episodes || 0;
+      const nextVid = videos.find((v) => Number(v.episode ?? v.number) === epNum + 1) || null;
+      const nextCls = meta._fillerMap?.[epNum + 1] || null;
+      const nextEpisodeInfo = nextVid ? {
+        episode: epNum + 1,
+        title: nextVid.title || nextVid.name || `Episode ${epNum + 1}`,
+        thumbnail: nextVid.thumbnail || meta.background || meta.poster || "",
+        isFiller: Boolean(nextCls?.filler),
+        isRecap: Boolean(nextCls?.recap),
+      } : (totalEps === 0 || epNum < totalEps ? {
+        episode: epNum + 1,
+        title: `Episode ${epNum + 1}`,
+        thumbnail: meta.background || meta.poster || "",
+        isFiller: false,
+        isRecap: false,
+      } : null);
       await window.anivioDesktop.play({
         streamUrl: stream.url,
         headers: stream.headers || {},
@@ -936,7 +960,7 @@
         episodeTitle: video?.title || video?.name || "",
         totalEpisodes: totalEps,
         startSeconds: Number(startSeconds || 0),
-        preset: state.settings.anime4kPreset || "BALANCED",
+        preset: state.settings.anime4kPreset || "ULTRA",
         anime4kEnabled: Boolean(useAnime4k),
         preferredAudio: state.settings.preferredAudio || ["jpn", "ja", "eng"],
         preferredSubLang: state.settings.preferredSubLang || "eng",
@@ -948,8 +972,11 @@
         autoSkipIntro: Boolean(state.settings.autoSkipIntro),
         autoSkipOutro: Boolean(state.settings.autoSkipOutro),
         autoSkipRecap: Boolean(state.settings.autoSkipRecap),
+        autoSkipTypes: state.settings.autoSkipTypes || [],
+        showTimelineSegments: state.settings.showTimelineSegments !== false,
         showNextAtOutro: state.settings.showNextAtOutro !== false,
-        hasNext: totalEps === 0 || epNum < totalEps,
+        nextEpisodeInfo,
+        hasNext: Boolean(nextEpisodeInfo),
       });
       return;
     }
@@ -1749,20 +1776,45 @@
         </div>
         <div class="nuvio-group">
           <div class="nuvio-row">
-            <div><strong>Auto-Skip Intro / OP</strong><div class="muted small">Uses IntroDB, SkipDB, and AniSkip automatically</div></div>
-            <label class="switch"><input type="checkbox" id="vidAutoIntro" ${s.autoSkipIntro ? "checked" : ""} /><span class="slider"></span></label>
+            <div>
+              <strong>Timeline Segment Colors</strong>
+              <div class="muted small">Color Intro, Recap, Outro, Preview &amp; Post-Credits on the progress bar</div>
+              <div class="badge-row" style="margin-top:8px">
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#53d8ff;margin-right:5px"></span>Intro</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffc65c;margin-right:5px"></span>Recap</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ba98ff;margin-right:5px"></span>Outro / Credits</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff8699;margin-right:5px"></span>Preview</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#56e3ad;margin-right:5px"></span>Post-Credits</span>
+              </div>
+            </div>
+            <label class="switch"><input type="checkbox" id="vidShowSegments" ${s.showTimelineSegments !== false ? "checked" : ""} /><span class="slider"></span></label>
           </div>
           <div class="nuvio-row">
-            <div><strong>Auto-Skip Outro / ED</strong><div class="muted small">Skip ending credits when timestamps are available</div></div>
-            <label class="switch"><input type="checkbox" id="vidAutoOutro" ${s.autoSkipOutro ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
-          <div class="nuvio-row">
-            <div><strong>Auto-Skip Recap</strong><div class="muted small">Jump straight past recap segments</div></div>
-            <label class="switch"><input type="checkbox" id="vidAutoRecap" ${s.autoSkipRecap ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
-          <div class="nuvio-row">
-            <div><strong>Next Episode Prompt at Outro</strong><div class="muted small">Show floating Next Episode button during the ending</div></div>
+            <div><strong>Next Episode Popup at Outro</strong><div class="muted small">Show mobile-style Next Episode card when the outro starts</div></div>
             <label class="switch"><input type="checkbox" id="vidNextOutro" ${s.showNextAtOutro !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row" style="flex-direction:column;align-items:stretch;gap:10px">
+            <div>
+              <strong>Auto-Skip Segments</strong>
+              <div class="muted small">Choose which segments skip automatically (IntroDB, SkipDB &amp; AniSkip)</div>
+            </div>
+            <div class="chip-row">
+              ${[
+                ["intro", "Intro"],
+                ["mixed-op", "Mixed Intro"],
+                ["recap", "Recap"],
+                ["outro", "Outro"],
+                ["mixed-ed", "Mixed Outro"],
+                ["preview", "Preview"],
+                ["movie-credits", "Movie Credits"],
+              ].map(([key, label]) => {
+                const activeSet = new Set(Array.isArray(s.autoSkipTypes) ? s.autoSkipTypes : []);
+                if (s.autoSkipIntro) activeSet.add("intro");
+                if (s.autoSkipOutro) activeSet.add("outro");
+                if (s.autoSkipRecap) activeSet.add("recap");
+                return `<button type="button" class="chip ${activeSet.has(key) ? "active" : ""}" data-autoskip-type="${key}">${label}</button>`;
+              }).join("")}
+            </div>
           </div>
           <div class="nuvio-row">
             <div><strong>Auto Sync Subtitle</strong><div class="muted small">Compare add-on subtitles against embedded track timing via FFmpeg</div></div>
@@ -2165,6 +2217,29 @@
     const detBlur = $("#detBlurUnwatched");
     if (detBlur) detBlur.onchange = () => saveLayoutPatch({ blurUnwatched: detBlur.checked });
 
+    // Auto-skip segment chip toggles (exact 7 mobile types)
+    viewport.querySelectorAll("[data-autoskip-type]").forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.dataset.autoskipType;
+        const set = new Set(Array.isArray(state.settings.autoSkipTypes) ? state.settings.autoSkipTypes : []);
+        if (state.settings.autoSkipIntro) set.add("intro");
+        if (state.settings.autoSkipOutro) set.add("outro");
+        if (state.settings.autoSkipRecap) set.add("recap");
+        if (set.has(key)) set.delete(key);
+        else set.add(key);
+        const list = [...set];
+        const patch = {
+          autoSkipTypes: list,
+          autoSkipIntro: set.has("intro"),
+          autoSkipOutro: set.has("outro"),
+          autoSkipRecap: set.has("recap"),
+        };
+        Object.assign(state.settings, patch);
+        await api("/api/settings", { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
+        render();
+      };
+    });
+
     // PC & Video settings
     const pcSave = $("#pcSaveBtn");
     if (pcSave) pcSave.onclick = async () => {
@@ -2173,9 +2248,7 @@
         anime4kPreset: $("#pcA4kPreset").value,
         anime4kResolution: $("#pcA4kRes").value,
         handoffTarget: $("#pcHandoff").value,
-        autoSkipIntro: $("#vidAutoIntro").checked,
-        autoSkipOutro: $("#vidAutoOutro").checked,
-        autoSkipRecap: $("#vidAutoRecap").checked,
+        showTimelineSegments: $("#vidShowSegments").checked,
         showNextAtOutro: $("#vidNextOutro").checked,
         autoSyncSubs: $("#vidAutoSyncSubs").checked,
         preferredSubLang: $("#vidPrefSubLang").value,

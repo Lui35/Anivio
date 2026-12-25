@@ -119,6 +119,10 @@ let mpv = {
   meta: null,
   lastSyncedPos: -1,
   watchedReported: false,
+  addedExtTrackByUrl: new Map(),
+  trackPollTick: 0,
+  lastAid: undefined,
+  lastSid: undefined,
   state: {
     position: 0,
     duration: 0,
@@ -397,11 +401,60 @@ function connectMpvIpc(pipeName) {
   tryConnect();
 }
 
+function findBestRefSubStreamIndex(tracks) {
+  const subs = (tracks || []).filter((t) => t.type === "sub" && !t.external);
+  if (!subs.length) return -1;
+  const imgCodecs = /pgs|dvd|vob|dvb|bitmap/i;
+  const textSubs = subs.filter((t) => !imgCodecs.test(t.codec || ""));
+  if (!textSubs.length) return -1;
+  const score = (t) => {
+    const title = String(t.title || "").toLowerCase();
+    const lang = String(t.lang || "").toLowerCase();
+    let s = 0;
+    if (/^(en|eng|english)/.test(lang)) s += 50;
+    else if (/^(ar|ara|arabic)/.test(lang)) s += 30;
+    else if (!lang || lang === "und") s += 10;
+    if (t.default) s += 15;
+    if (t.forced || /forced|sign|song/.test(title)) s -= 40;
+    if (/dialogue|full|normal/.test(title)) s += 20;
+    return s;
+  };
+  const ranked = [...textSubs].sort((a, b) => score(b) - score(a));
+  return subs.indexOf(ranked[0]);
+}
+
+function mapMpvTracks(tracks) {
+  return (tracks || [])
+    .filter((t) => t.type === "audio" || t.type === "sub")
+    .map((t) => ({
+      id: t.id,
+      type: t.type,
+      lang: t.lang || "",
+      title: t.title || t.lang || `${t.type.toUpperCase()} #${t.id}`,
+      selected: Boolean(t.selected),
+      external: Boolean(t.external),
+      codec: t.codec || "",
+      default: Boolean(t.default),
+      forced: Boolean(t.forced),
+    }));
+}
+
+async function refreshMpvTracks() {
+  const tracks = await mpvGetProp("track-list");
+  if (Array.isArray(tracks)) {
+    mpv.state.tracks = mapMpvTracks(tracks);
+  }
+  return mpv.state.tracks;
+}
+
 function startMpvPolling() {
   clearInterval(mpv.pollTimer);
+  mpv.trackPollTick = 0;
+  mpv.lastAid = undefined;
+  mpv.lastSid = undefined;
   mpv.pollTimer = setInterval(async () => {
     if (!mpv.socket || mpv.socket.destroyed) return;
-    const [pos, dur, paused, vol, muted, speed, idle, aid, sid, subDelay, subScale, tracks] = await Promise.all([
+    const [pos, dur, paused, vol, muted, speed, idle, aid, sid, subDelay, subScale] = await Promise.all([
       mpvGetProp("time-pos"),
       mpvGetProp("duration"),
       mpvGetProp("pause"),
@@ -413,8 +466,21 @@ function startMpvPolling() {
       mpvGetProp("sid"),
       mpvGetProp("sub-delay"),
       mpvGetProp("sub-scale"),
-      mpvGetProp("track-list"),
     ]);
+
+    const needTracks =
+      mpv.trackPollTick === 0 ||
+      mpv.trackPollTick % 6 === 0 ||
+      aid !== mpv.lastAid ||
+      sid !== mpv.lastSid ||
+      !mpv.state.tracks.length;
+    mpv.trackPollTick++;
+    mpv.lastAid = aid;
+    mpv.lastSid = sid;
+
+    if (needTracks) {
+      await refreshMpvTracks();
+    }
 
     if (typeof pos === "number") mpv.state.position = pos;
     if (typeof dur === "number") mpv.state.duration = dur;
@@ -427,17 +493,6 @@ function startMpvPolling() {
     if (sid !== undefined) mpv.state.sid = sid;
     if (typeof subDelay === "number") mpv.state.subDelay = Math.round(subDelay * 100) / 100;
     if (typeof subScale === "number") mpv.state.subScale = Math.round(subScale * 100) / 100;
-    if (Array.isArray(tracks)) {
-      mpv.state.tracks = tracks
-        .filter((t) => t.type === "audio" || t.type === "sub")
-        .map((t) => ({
-          id: t.id,
-          type: t.type,
-          lang: t.lang || "",
-          title: t.title || t.lang || `${t.type.toUpperCase()} #${t.id}`,
-          selected: Boolean(t.selected),
-        }));
-    }
 
     if (hudWin && !hudWin.isDestroyed()) {
       hudWin.webContents.send("hud:state", mpv.state);
@@ -501,6 +556,7 @@ async function closeEmbeddedPlayer(notifyMain = true) {
   mpv.meta = null;
   mpv.lastSyncedPos = -1;
   mpv.watchedReported = false;
+  mpv.addedExtTrackByUrl.clear();
   if (notifyMain && mainWin && !mainWin.isDestroyed()) {
     mainWin.webContents.send("anivio:player-event", { type: "closed", meta: lastMeta });
     mainWin.focus();
@@ -547,6 +603,7 @@ async function openEmbeddedPlayer(payload) {
     `--input-ipc-server=${pipeName}`,
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
+    "--sub-codepage=auto",
     `--slang=${payload.preferredSubLang || "eng"},eng,en,ara,ar`,
     `--alang=${(payload.preferredAudio || ["jpn", "ja", "eng"]).join(",")}`,
     `--speed=${Number(payload.playbackSpeed || 1)}`,
@@ -645,7 +702,10 @@ async function openEmbeddedPlayer(payload) {
     autoSkipIntro: Boolean(payload.autoSkipIntro),
     autoSkipOutro: Boolean(payload.autoSkipOutro),
     autoSkipRecap: Boolean(payload.autoSkipRecap),
+    autoSkipTypes: payload.autoSkipTypes || [],
+    showTimelineSegments: payload.showTimelineSegments !== false,
     showNextAtOutro: payload.showNextAtOutro !== false,
+    nextEpisodeInfo: payload.nextEpisodeInfo || null,
     hasNext: Boolean(payload.hasNext),
   });
   hudWin.show();
@@ -792,26 +852,66 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
     }
     case "addExternalSub": {
       try {
-        const localPath = await downloadExternalSub(args.url);
-        await mpvSend(["sub-add", localPath, "select", String(args.title || "Addon Sub"), String(args.lang || "eng")]);
-        await mpvSend(["set_property", "sub-delay", 0]);
-        if (args.autoSync && mpv.meta?.streamUrl) {
-          if (hudWin && !hudWin.isDestroyed()) {
-            hudWin.webContents.send("hud:state", { ...mpv.state, syncStatus: "Syncing subtitle…" });
+        const subUrl = String(args.url || "");
+        const localPath = await downloadExternalSub(subUrl);
+        await refreshMpvTracks();
+        const existingId = mpv.addedExtTrackByUrl.get(subUrl);
+        const stillExists = existingId && mpv.state.tracks.some((t) => t.type === "sub" && t.external && t.id === existingId);
+
+        if (stillExists) {
+          await mpvSend(["set_property", "sid", existingId]);
+        } else {
+          // Remove previously added external addon tracks so MPV's track list never accumulates duplicates
+          for (const t of mpv.state.tracks) {
+            if (t.type === "sub" && t.external) {
+              await mpvSend(["sub-remove", t.id]);
+            }
           }
-          const res = await postJsonResult("/api/subs/autosync", {
-            streamUrl: mpv.meta.streamUrl,
-            subtitleUrl: args.url,
-            headers: mpv.meta.headers || {},
-            subStreamIndex: 0,
-          });
-          if (res.ok && typeof res.offsetSec === "number") {
-            await mpvSend(["set_property", "sub-delay", res.offsetSec]);
-            return { ok: true, synced: true, offsetSec: res.offsetSec, confidence: res.confidence };
+          mpv.addedExtTrackByUrl.clear();
+          const addRes = await mpvSend(["sub-add", localPath, "select", String(args.title || "Addon Sub"), String(args.lang || "eng")]);
+          if (!addRes || addRes.error !== "success") {
+            return { ok: false, error: `MPV failed to load subtitle (${addRes?.error || "no response"})` };
           }
-          return { ok: true, synced: false, error: res.error || "No confident match" };
+          await refreshMpvTracks();
+          const newSid = await mpvGetProp("sid");
+          if (newSid !== undefined && newSid !== false) {
+            mpv.state.sid = newSid;
+            mpv.lastSid = newSid;
+            mpv.addedExtTrackByUrl.set(subUrl, newSid);
+          }
         }
-        return { ok: true, synced: false };
+
+        await mpvSend(["set_property", "sub-delay", 0]);
+        mpv.state.subDelay = 0;
+
+        if (!args.autoSync) {
+          return { ok: true, synced: false, skippedAutoSync: true };
+        }
+        if (!mpv.meta?.streamUrl) {
+          return { ok: true, synced: false, error: "No active stream URL for auto-sync." };
+        }
+
+        const refIdx = findBestRefSubStreamIndex(mpv.state.tracks);
+        const res = await postJsonResult("/api/subs/autosync", {
+          streamUrl: mpv.meta.streamUrl,
+          subtitleUrl: subUrl,
+          headers: mpv.meta.headers || {},
+          subStreamIndex: refIdx >= 0 ? refIdx : -1,
+        });
+        if (res.ok && typeof res.offsetSec === "number") {
+          await mpvSend(["set_property", "sub-delay", res.offsetSec]);
+          mpv.state.subDelay = Math.round(res.offsetSec * 100) / 100;
+          return {
+            ok: true,
+            synced: true,
+            offsetSec: res.offsetSec,
+            confidence: res.confidence,
+            refCues: res.refCues,
+            targetCues: res.targetCues,
+            trackLabel: res.trackLabel || "",
+          };
+        }
+        return { ok: true, synced: false, error: res.error || "No confident timing match found." };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -820,14 +920,18 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       if (!mpv.meta?.streamUrl || !args.url) {
         return { ok: false, error: "Select an add-on subtitle first." };
       }
+      const refIdx = typeof args.subStreamIndex === "number"
+        ? args.subStreamIndex
+        : findBestRefSubStreamIndex(mpv.state.tracks);
       const res = await postJsonResult("/api/subs/autosync", {
         streamUrl: mpv.meta.streamUrl,
         subtitleUrl: args.url,
         headers: mpv.meta.headers || {},
-        subStreamIndex: Number(args.subStreamIndex || 0),
+        subStreamIndex: refIdx >= 0 ? refIdx : -1,
       });
       if (res.ok && typeof res.offsetSec === "number") {
         await mpvSend(["set_property", "sub-delay", res.offsetSec]);
+        mpv.state.subDelay = Math.round(res.offsetSec * 100) / 100;
       }
       return res;
     }
@@ -859,7 +963,7 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
     }
     case "setAnime4k": {
       const enabled = Boolean(args.enabled);
-      const preset = String(args.preset || mpv.state.anime4kPreset || "BALANCED").toUpperCase();
+      const preset = String(args.preset || mpv.state.anime4kPreset || "ULTRA").toUpperCase();
       mpv.state.anime4kEnabled = enabled;
       mpv.state.anime4kPreset = preset;
       const shaderArg = enabled ? resolveShaderPaths(preset).join(";") : "";
