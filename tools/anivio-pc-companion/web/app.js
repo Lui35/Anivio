@@ -946,7 +946,12 @@
     const v = $("#videoEl");
     v.pause(); v.removeAttribute("src"); v.load();
     state.player.meta = null;
-    if (hide) $("#playerOverlay").classList.add("hidden");
+    if (hide) {
+      $("#playerOverlay").classList.add("hidden");
+      if (state.activeMeta && !$("#detailsOverlay").classList.contains("hidden")) {
+        renderDetailsShell(state.activeMeta, null, false);
+      }
+    }
   }
 
   // --- Rendering ---
@@ -1764,19 +1769,34 @@
                 const air = v.released ? new Date(v.released).toLocaleDateString() : "";
                 const cls = fillerMap[epNum] || ((v.filler !== undefined || v.recap !== undefined) ? { filler: Boolean(v.filler), recap: Boolean(v.recap) } : null);
                 const shouldBlur = Boolean(state.settings.blurUnwatched && !isWatched);
+                const progPct = (!isWatched && prog && prog.durationMs > 0 && prog.positionMs > 0)
+                  ? Math.min(100, Math.max(2, Math.round((prog.positionMs / prog.durationMs) * 100)))
+                  : 0;
+                const remainingMs = (!isWatched && prog && prog.durationMs > prog.positionMs)
+                  ? (prog.durationMs - prog.positionMs)
+                  : 0;
+                const resumeLabel = (!isWatched && prog && prog.positionMs > 0)
+                  ? (remainingMs > 60000
+                      ? `${Math.ceil(remainingMs / 60000)}m left · ${fmtTime(prog.positionMs)}`
+                      : `Resume ${fmtTime(prog.positionMs)}`)
+                  : "";
                 return `
                   <div class="ep-card ${isList ? "ep-list-item" : ""}" data-ep-idx="${idx}">
                     <div class="ep-thumb-wrap">
                       <img class="${shouldBlur ? "blurred" : ""}" src="${esc(v.thumbnail || bg)}" loading="lazy" alt="" />
                       <span class="ep-num-badge">EP ${esc(epNum)}</span>
                       ${isWatched ? `<span class="ep-watched-badge">✓</span>` : ""}
+                      ${progPct > 0 ? `<div class="ep-prog-track"><span style="width:${progPct}%"></span></div>` : ""}
                     </div>
                     <div class="ep-info">
                       <div class="row-flex" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
                         <div class="ep-name">${esc(v.title || v.name || `Episode ${epNum}`)}</div>
                         ${fillerBadgeHtml(cls)}
                       </div>
-                      ${air ? `<div class="ep-air">${esc(air)}${!isWatched && prog && prog.positionMs > 0 ? ` · Resume ${fmtTime(prog.positionMs)}` : ""}</div>` : ""}
+                      <div class="row-flex" style="gap:8px;align-items:center">
+                        ${air ? `<span class="ep-air">${esc(air)}</span>` : ""}
+                        ${resumeLabel ? `<span class="ep-resume-pill">${esc(resumeLabel)}</span>` : ""}
+                      </div>
                       ${v.overview ? `<div class="ep-overview">${esc(stripHtml(v.overview))}</div>` : ""}
                     </div>
                   </div>
