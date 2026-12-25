@@ -243,6 +243,12 @@ function connectMpvIpc(pipeName) {
         }
       });
       syncOverlayBounds();
+      if (hudWin && !hudWin.isDestroyed()) {
+        hudWin.setAlwaysOnTop(true, "screen-saver");
+        hudWin.moveTop();
+        hudWin.show();
+        hudWin.focus();
+      }
       startMpvPolling();
     });
     sock.on("error", () => {
@@ -369,10 +375,9 @@ async function openEmbeddedPlayer(payload) {
   const preset = String(payload.preset || "BALANCED").toUpperCase();
   const a4kOn = Boolean(payload.anime4kEnabled);
 
-  // Use native borderless MPV window (avoids Electron D3D compositor black-screen over --wid!)
+  // Native borderless MPV window WITHOUT --ontop so transparent screen-saver HUD stays strictly above it!
   const args = [
     "--no-border",
-    "--ontop",
     "--force-window=immediate",
     `--geometry=${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`,
     "--hwdec=auto-safe",
@@ -456,6 +461,7 @@ async function openEmbeddedPlayer(payload) {
     },
   });
   hudWin.setAlwaysOnTop(true, "screen-saver");
+  hudWin.moveTop();
   await hudWin.loadFile(path.join(__dirname, "hud.html"));
 
   hudWin.webContents.send("hud:init", {
@@ -474,8 +480,17 @@ async function openEmbeddedPlayer(payload) {
     hasNext: Boolean(payload.hasNext),
   });
   hudWin.show();
+  hudWin.moveTop();
   hudWin.focus();
   connectMpvIpc(pipeName);
+  // Re-assert HUD above MPV once MPV finishes mapping its native window
+  setTimeout(() => {
+    if (hudWin && !hudWin.isDestroyed()) {
+      hudWin.setAlwaysOnTop(true, "screen-saver");
+      hudWin.moveTop();
+      hudWin.focus();
+    }
+  }, 600);
   return { ok: true };
 }
 
