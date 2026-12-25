@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Forward10
@@ -116,6 +117,7 @@ internal fun PlayerControlsShell(
     onPcEnhanceClick: (() -> Unit)? = null,
     pcEnhanceActive: Boolean = false,
     pcEnhanceLoading: Boolean = false,
+    onContinueOnPcClick: (() -> Unit)? = null,
     onTogglePlayback: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
@@ -259,6 +261,7 @@ internal fun PlayerControlsShell(
                     onPcEnhanceClick = onPcEnhanceClick,
                     pcEnhanceActive = pcEnhanceActive,
                     pcEnhanceLoading = pcEnhanceLoading,
+                    onContinueOnPcClick = onContinueOnPcClick,
                     onBack = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -282,6 +285,7 @@ internal fun PlayerControlsShell(
                         onPcEnhanceClick = onPcEnhanceClick,
                         pcEnhanceActive = pcEnhanceActive,
                         pcEnhanceLoading = pcEnhanceLoading,
+                        onContinueOnPcClick = onContinueOnPcClick,
                         onSwitchEngineClick = onSwitchEngineClick,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -431,6 +435,7 @@ private fun PlayerHeader(
     onPcEnhanceClick: (() -> Unit)? = null,
     pcEnhanceActive: Boolean = false,
     pcEnhanceLoading: Boolean = false,
+    onContinueOnPcClick: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -559,6 +564,15 @@ private fun PlayerHeader(
                             iconSize = metrics.headerIconSize,
                             inactiveContainerColor = Color.Black.copy(alpha = 0.35f),
                             onClick = onPcEnhanceClick,
+                        )
+                    }
+                    if (onContinueOnPcClick != null) {
+                        PlayerHeaderIconButton(
+                            icon = Icons.Rounded.Cast,
+                            contentDescription = "Continue on PC",
+                            buttonSize = metrics.headerIconSize + 16.dp,
+                            iconSize = metrics.headerIconSize,
+                            onClick = onContinueOnPcClick,
                         )
                     }
                     PlayerHeaderIconButton(

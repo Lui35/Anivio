@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Anivio</title>
+  <link rel="icon" href="/app/assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/app/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js" defer></script>
+</head>
+<body data-theme="white">
+  <!-- Minimal floating header that overlays the hero like mobile -->
+  <header class="floating-header" id="floatingHeader">
+    <button class="brand-btn" id="brandHomeBtn" title="Home">
+      <img class="wordmark" src="/app/assets/wordmark.png" alt="Anivio" />
+    </button>
+    <div class="header-pills">
+      <button class="glass-pill" id="anime4kPill" title="Toggle PC Anime4K">
+        <span class="pill-spark">✦</span>
+        <span id="anime4kPillText">Anime4K</span>
+      </button>
+      <button class="glass-pill" id="addonsQuickBtn" title="Add-ons">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>
+        <span id="addonsPillCount">Add-ons</span>
+      </button>
+      <div class="glass-pill pc-pill" id="pcStatusPill" title="PC Companion Status">
+        <span class="status-dot"></span>
+        <span id="pcStatusText">PC</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main full-bleed scrollable surface -->
+  <main class="viewport" id="viewport"></main>
+
+  <!-- Floating Frosted Glass Pill Navigation Bar (mirrors Anivio Mobile) -->
+  <nav class="floating-nav" aria-label="Primary navigation">
+    <button class="fnav-item active" data-view="home">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6.5h3V21H18a1 1 0 0 0 1-1V9.5"/></svg>
+      <span>Home</span>
+    </button>
+    <button class="fnav-item" data-view="search">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search</span>
+    </button>
+    <button class="fnav-item" data-view="library">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+      <span>Library</span>
+    </button>
+    <button class="fnav-item" data-view="settings">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+      <span>Profile</span>
+    </button>
+  </nav>
+
+  <!-- Full-screen Details View (mirrors DetailHero.kt + episodes + streams) -->
+  <div class="details-overlay hidden" id="detailsOverlay"></div>
+
+  <!-- Streams Sheet Modal -->
+  <div class="sheet-backdrop hidden" id="streamsModal">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <div>
+          <h3 id="streamsTitle">Select Stream</h3>
+          <div class="muted small" id="streamsSubtitle"></div>
+        </div>
+        <button class="circle-btn" id="streamsCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="sheet-body" id="streamsBody"></div>
+    </div>
+  </div>
+
+  <!-- Import Bundle Modal -->
+  <div class="sheet-backdrop hidden" id="importModal">
+    <div class="sheet-card compact">
+      <div class="sheet-head">
+        <h3>Import Add-ons Bundle</h3>
+        <button class="circle-btn" id="importCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="sheet-body stack">
+        <p class="muted small">Paste your copied <code>anivio-addons://v1:…</code> string from Anivio Mobile, a JSON bundle, or one manifest URL per line.</p>
+        <textarea id="importTextarea" rows="5" placeholder="anivio-addons://v1:…"></textarea>
+        <div class="small preview-text" id="importPreview"></div>
+        <div class="radio-group">
+          <label class="radio-opt"><input type="radio" name="importMode" value="merge" checked /> Merge (keep existing)</label>
+          <label class="radio-opt"><input type="radio" name="importMode" value="replace" /> Replace all</label>
+        </div>
+        <div class="sheet-actions">
+          <button class="btn-outline" id="importCancelBtn">Cancel</button>
+          <button class="btn-primary" id="importConfirmBtn">Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-screen Custom Theater Player -->
+  <div class="player-overlay hidden" id="playerOverlay">
+    <div class="player-stage" id="playerStage">
+      <video id="videoEl" playsinline></video>
+      <div class="player-spinner-wrap hidden" id="playerLoading">
+        <div class="spinner"></div>
+        <span id="playerLoadingText">Loading stream…</span>
+      </div>
+
+      <!-- Skip Intro / Outro / Recap & Next Episode Floating Action -->
+      <div class="player-float-actions">
+        <button class="skip-btn hidden" id="skipSegmentBtn">
+          <span id="skipSegmentLabel">Skip Intro</span>
+          <span class="skip-provider" id="skipProviderTag"></span>
+        </button>
+        <button class="next-ep-btn hidden" id="nextEpFloatBtn">Next Episode →</button>
+      </div>
+
+      <div class="player-chrome-top" id="playerChromeTop">
+        <div class="player-left">
+          <button class="circle-btn" id="playerBackBtn" title="Close (Esc)">←</button>
+          <div>
+            <div class="player-title" id="playerTitle"></div>
+            <div class="player-sub" id="playerSub"></div>
+          </div>
+        </div>
+        <div class="player-right">
+          <button class="glass-pill" id="playerA4kToggle">✦ Anime4K</button>
+          <select class="glass-select" id="playerSpeedSelect" title="Playback speed">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+          <button class="glass-pill" id="playerMpvBtn">Open in MPV</button>
+          <button class="glass-pill" id="playerWatchedBtn">✓ Watched</button>
+        </div>
+      </div>
+
+      <div class="player-chrome-bottom" id="playerChromeBottom">
+        <div class="timeline-wrap" id="timelineWrap">
+          <div class="timeline-track">
+            <div class="timeline-buffered" id="timelineBuffered"></div>
+            <div class="timeline-skip-layer" id="timelineSkipLayer"></div>
+            <div class="timeline-played" id="timelinePlayed"></div>
+          </div>
+          <input type="range" class="timeline-range" id="timelineRange" min="0" max="1000" value="0" />
+        </div>
+        <div class="player-bottom-row">
+          <div class="pctrl-group">
+            <button class="pctrl-btn" id="pPlayPauseBtn" title="Play/Pause (Space)">▶</button>
+            <button class="pctrl-btn" id="pBack10Btn" title="Back 10s (←)">-10s</button>
+            <button class="pctrl-btn" id="pFwd10Btn" title="Forward 10s (→)">+10s</button>
+            <span class="pctrl-time" id="pTimeText">0:00 / 0:00</span>
+            <span class="pctrl-skip-info hidden" id="pSkipInfo"></span>
+          </div>
+          <div class="pctrl-group">
+            <button class="pctrl-btn" id="pMuteBtn" title="Mute (M)">🔊</button>
+            <input type="range" class="vol-range" id="pVolRange" min="0" max="1" step="0.02" value="1" />
+            <button class="pctrl-btn hidden" id="playerNextBtn" title="Next episode (N)">Next ›</button>
+            <button class="pctrl-btn" id="pFullscreenBtn" title="Fullscreen (F)">⛶</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-host" id="toastHost"></div>
+
+  <script src="/app/app.js" defer></script>
+</body>
+</html>

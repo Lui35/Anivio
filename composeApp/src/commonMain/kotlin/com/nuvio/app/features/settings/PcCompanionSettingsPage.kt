@@ -37,12 +37,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.Chip
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.pccompanion.CompanionQrScannerDialog
 import com.nuvio.app.features.pccompanion.PcCompanionBitrateOption
 import com.nuvio.app.features.pccompanion.PcCompanionPreset
@@ -274,6 +277,17 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                         if (uiState.isPaired) {
                             OutlinedButton(
                                 onClick = {
+                                    scope.launch {
+                                        val bundle = AddonRepository.exportAddonBundle()
+                                        val res = PcCompanionRepository.sendAddonsToPc(bundle, mode = "merge")
+                                        NuvioToastController.show(res.getOrElse { it.message ?: "Failed to send add-ons" })
+                                    }
+                                },
+                            ) {
+                                Text("Send Add-ons to PC")
+                            }
+                            OutlinedButton(
+                                onClick = {
                                     PcCompanionRepository.unpair()
                                     lastPairingError = null
                                     NuvioToastController.show("Unpaired from PC")
@@ -288,6 +302,14 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                                 Text(stringResource(Res.string.settings_pc_companion_unpair))
                             }
                         }
+                    }
+
+                    if (uiState.isPaired && !uiState.lastReachableUrl.isNullOrBlank()) {
+                        Text(
+                            text = "PC Web App: ${uiState.lastReachableUrl.trimEnd('/')}/app  (or http://127.0.0.1:8765/app on your PC)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.colors.accent,
+                        )
                     }
 
                     lastPairingError?.let { errorMsg ->
@@ -414,6 +436,115 @@ internal fun LazyListScope.pcCompanionSettingsContent(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    item {
+        val tokens = MaterialTheme.nuvio
+        val clipboardManager = LocalClipboardManager.current
+        val scope = rememberCoroutineScope()
+        var showBackupImport by remember { mutableStateOf(false) }
+        var backupInput by remember { mutableStateOf("") }
+        var includeToken by remember { mutableStateOf(true) }
+
+        if (showBackupImport) {
+            AlertDialog(
+                onDismissRequest = { showBackupImport = false },
+                title = { Text("Import Anivio Backup") },
+                text = {
+                    OutlinedTextField(
+                        value = backupInput,
+                        onValueChange = { backupInput = it },
+                        placeholder = { Text("Paste anivio-backup://v1:… or add-ons bundle") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = backupInput.isNotBlank(),
+                        onClick = {
+                            val raw = backupInput.trim()
+                            showBackupImport = false
+                            scope.launch {
+                                val parsed = parseAnivioBackup(raw)
+                                parsed.onSuccess { bundle ->
+                                    val summary = applyAnivioBackup(bundle)
+                                    NuvioToastController.show(
+                                        "Restored ${summary.addonsImported} add-ons + settings",
+                                    )
+                                }.onFailure { err ->
+                                    NuvioToastController.show(err.message ?: "Invalid backup")
+                                }
+                            }
+                        },
+                    ) {
+                        Text("Import")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBackupImport = false }) {
+                        Text(stringResource(Res.string.action_cancel))
+                    }
+                },
+            )
+        }
+
+        SettingsSection(
+            title = "BACKUP & TRANSFER",
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (isTablet) 20.dp else 16.dp,
+                            vertical = if (isTablet) 18.dp else 16.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Copy all add-ons, theme, AMOLED, Anime4K preset, IntroDB/Anime-Skip keys, and AniList setup in one string to paste into Anivio PC.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.colors.textMuted,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                val encoded = exportAnivioBackup(includeAniListToken = includeToken)
+                                clipboardManager.setText(AnnotatedString(encoded))
+                                NuvioToastController.show("Copied full Anivio backup to clipboard")
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = tokens.colors.accent,
+                                contentColor = tokens.colors.onAccent,
+                            ),
+                        ) {
+                            Text("Export Everything")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                backupInput = ""
+                                showBackupImport = true
+                            },
+                        ) {
+                            Text("Import Backup")
+                        }
+                    }
+                    SettingsSwitchRow(
+                        title = "Include API keys & AniList token",
+                        description = "Includes IntroDB API key, Anime-Skip Client ID, and AniList token. Keep this string private.",
+                        checked = includeToken,
+                        isTablet = isTablet,
+                        onCheckedChange = { includeToken = it },
+                    )
                 }
             }
         }

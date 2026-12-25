@@ -489,6 +489,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             pcEnhanceActive = pcEnhanceActive,
             pcEnhanceLoading = pcEnhanceLoading,
+            onContinueOnPcClick = if (pcEnhanceEligible) {
+                { continueOnPc() }
+            } else {
+                null
+            },
             onTogglePlayback = { togglePlayback() },
             onSeekBack = { seekBy(-10_000L) },
             onSeekForward = { seekBy(10_000L) },

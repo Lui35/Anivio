@@ -27,6 +27,17 @@ from pathlib import Path
 from typing import Optional
 
 from qr_svg import render_qr_ascii, render_qr_svg
+from web_backend import (
+    WEB_DIR,
+    EventBus,
+    MpvLauncher,
+    SharedStateStore,
+    encode_backup_bundle,
+    guess_static_content_type,
+    parse_addon_bundle_input,
+    parse_backup_bundle,
+    proxy_fetch,
+)
 
 DEFAULT_PORT = 8765
 SEGMENT_SECONDS = 2
@@ -341,6 +352,10 @@ class ShaderManager:
                 self.ready = False
                 self.error = str(exc)
                 return False, self.error
+
+    def shader_files_for_preset(self, preset: str) -> list[Path]:
+        key = preset.upper() if preset.upper() in PRESET_SHADERS else "BALANCED"
+        return [SHADERS_DIR / name for name in PRESET_SHADERS[key] if (SHADERS_DIR / name).is_file()]
 
     def bundle_path(self, preset: str) -> Optional[Path]:
         key = preset.upper() if preset.upper() in PRESET_SHADERS else "BALANCED"
@@ -863,6 +878,9 @@ def make_handler(
     transcoder: TranscodeManager,
     gpu_name: str,
     port: int,
+    shared: SharedStateStore,
+    bus: EventBus,
+    mpv_launcher: MpvLauncher,
 ):
     class CompanionHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -895,15 +913,55 @@ def make_handler(
             qs = urllib.parse.parse_qs(parsed.query)
             return (qs.get("token") or [""])[0].strip()
 
+        def _is_loopback(self) -> bool:
+            return self.client_address[0] in ("127.0.0.1", "::1")
+
+        def _require_auth_or_local(self) -> bool:
+            if self._is_loopback() or state.authorize_token(self._bearer_token()):
+                return True
+            self._send_json(401, {"error": "Unauthorized PC companion token"})
+            return False
+
         def _require_auth(self) -> bool:
             if state.authorize_token(self._bearer_token()):
                 return True
             self._send_json(401, {"error": "Unauthorized PC companion token"})
             return False
 
+        def _send_bytes(self, code: int, content_type: str, data: bytes, cache_control: str = "no-store") -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.end_headers()
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            # PC Web App static files
+            if path == "/app" or path.startswith("/app/"):
+                rel = path[4:].lstrip("/")
+                if not rel or "." not in rel.split("/")[-1]:
+                    target = WEB_DIR / "index.html"
+                else:
+                    target = (WEB_DIR / rel).resolve()
+                    if WEB_DIR.resolve() not in target.parents and target != WEB_DIR.resolve():
+                        self._send_json(403, {"error": "Forbidden"})
+                        return
+                if not target.is_file():
+                    self._send_json(404, {"error": "Web app asset not found"})
+                    return
+                self._send_bytes(200, guess_static_content_type(target), target.read_bytes(), cache_control="no-cache")
+                return
 
             if path == "/" or path == "/pair":
                 uri = state.build_pairing_uri(port)
@@ -977,7 +1035,7 @@ def make_handler(
     <ul>{ip_rows}</ul>
     <h3>Paired Phones (Remembered Across Restarts)</h3>
     <ul>{dev_rows}</ul>
-    <p><button class="sec" onclick="location.reload()">Refresh IPs</button></p>
+    <p><a href="/app" style="display:inline-block;background:#3185f5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:700;margin-right:8px;">Open Anivio PC Web App &rarr;</a><button class="sec" onclick="location.reload()">Refresh IPs</button></p>
   </div>
 </div>
 <script>
@@ -1001,6 +1059,109 @@ function revoke(id) {{
 </body>
 </html>"""
                 self._send_html(200, page)
+                return
+
+            if path == "/api/status":
+                if not self._require_auth_or_local():
+                    return
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "pcOnline": True,
+                        "serverId": state.server_id,
+                        "hostname": socket.gethostname(),
+                        "gpu": gpu_name,
+                        "shadersReady": shaders.ready,
+                        "mpv": mpv_launcher.status(),
+                        "webAppUrl": f"http://127.0.0.1:{port}/app",
+                        "port": port,
+                        "addonsCount": len(shared.addons),
+                        "lastHandoff": shared.last_handoff,
+                    },
+                )
+                return
+
+            if path == "/api/backup/export":
+                if not self._is_loopback():
+                    self._send_json(403, {"error": "Backup export is only available on the PC"})
+                    return
+                addons_payload = shared.get_addons_payload()
+                settings_payload = shared.get_settings(include_secrets=True)
+                self._send_json(200, {"backup": encode_backup_bundle(addons_payload["addons"], settings_payload)})
+                return
+
+            if path == "/api/addons":
+                if not self._require_auth_or_local():
+                    return
+                self._send_json(200, shared.get_addons_payload())
+                return
+
+            if path == "/api/progress":
+                if not self._require_auth_or_local():
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                media_key = (qs.get("mediaKey") or [""])[0].strip()
+                if media_key:
+                    item = shared.get_progress_entry(media_key)
+                    self._send_json(200, {"entry": item})
+                else:
+                    self._send_json(200, {"items": shared.get_progress_list()})
+                return
+
+            if path == "/api/settings":
+                if not self._require_auth_or_local():
+                    return
+                self._send_json(200, shared.get_settings(include_secrets=self._is_loopback()))
+                return
+
+            if path == "/api/mpv/status":
+                if not self._require_auth_or_local():
+                    return
+                self._send_json(200, mpv_launcher.status())
+                return
+
+            if path == "/api/events":
+                if not self._require_auth_or_local():
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                q = bus.subscribe()
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            msg = q.get(timeout=15.0)
+                            self.wfile.write(msg.encode("utf-8"))
+                            self.wfile.flush()
+                        except Exception:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass
+                finally:
+                    bus.unsubscribe(q)
+                return
+
+            if path == "/api/proxy":
+                if not self._require_auth_or_local():
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                target_url = (qs.get("url") or [""])[0].strip()
+                if not target_url:
+                    self._send_json(400, {"error": "url query parameter is required"})
+                    return
+                try:
+                    code, ctype, data = proxy_fetch(target_url)
+                    self._send_bytes(code, ctype, data, cache_control="max-age=60")
+                except PermissionError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(502, {"error": f"Proxy fetch failed: {exc}"})
                 return
 
             if path == "/api/health":
@@ -1044,13 +1205,14 @@ function revoke(id) {{
 
             m_pl = re.fullmatch(r"/api/sessions/([a-f0-9]+)/playlist\.m3u8", path)
             if m_pl:
-                if not self._require_auth():
+                if not self._require_auth_or_local():
                     return
                 sess = transcoder.get_session(m_pl.group(1))
                 if not sess:
                     self._send_json(404, {"error": "Session not found"})
                     return
-                body = sess.playlist_text(self._bearer_token()).encode("utf-8")
+                token_qs = self._bearer_token()
+                body = sess.playlist_text(token_qs).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.apple.mpegurl")
                 self.send_header("Content-Length", str(len(body)))
@@ -1061,7 +1223,7 @@ function revoke(id) {{
 
             m_seg = re.fullmatch(r"/api/sessions/([a-f0-9]+)/seg_(\d+)\.ts", path)
             if m_seg:
-                if not self._require_auth():
+                if not self._require_auth_or_local():
                     return
                 sid = m_seg.group(1)
                 idx = int(m_seg.group(2))
@@ -1116,8 +1278,200 @@ function revoke(id) {{
                 )
                 return
 
+            if path == "/api/backup/import":
+                if not self._require_auth_or_local():
+                    return
+                raw_bundle = str(payload.get("backup") or payload.get("bundle") or "").strip()
+                mode = str(payload.get("mode") or "replace").lower()
+                if mode not in ("merge", "replace"):
+                    mode = "replace"
+                parsed_bk = parse_backup_bundle(raw_bundle)
+                if parsed_bk["error"]:
+                    self._send_json(400, {"error": parsed_bk["error"]})
+                    return
+                data = parsed_bk["data"]
+                addons_res = None
+                if isinstance(data.get("addons"), list) and data["addons"]:
+                    addons_res = shared.set_addons(data["addons"], mode=mode)
+                patch: dict = {}
+                appearance = data.get("appearance")
+                if isinstance(appearance, dict):
+                    if appearance.get("theme"):
+                        patch["theme"] = str(appearance["theme"]).lower()
+                    if "amoled" in appearance:
+                        patch["amoled"] = bool(appearance["amoled"])
+                al = data.get("anilist")
+                if isinstance(al, dict):
+                    if al.get("clientId"):
+                        patch["anilistClientId"] = str(al["clientId"])
+                    if al.get("token"):
+                        patch["anilistToken"] = str(al["token"])
+                pc = data.get("pcCompanion")
+                if isinstance(pc, dict):
+                    if pc.get("preset"):
+                        patch["anime4kPreset"] = str(pc["preset"]).upper()
+                    if pc.get("resolution"):
+                        patch["anime4kResolution"] = str(pc["resolution"]).upper()
+                    if "autoEnhanceAnime" in pc:
+                        patch["anime4kEnabled"] = bool(pc["autoEnhanceAnime"])
+                sk = data.get("skip")
+                if isinstance(sk, dict):
+                    if "skipIntroEnabled" in sk:
+                        patch["skipIntroEnabled"] = bool(sk["skipIntroEnabled"])
+                    if "animeSkipEnabled" in sk:
+                        patch["animeSkipEnabled"] = bool(sk["animeSkipEnabled"])
+                    if sk.get("animeSkipClientId"):
+                        patch["animeSkipClientId"] = str(sk["animeSkipClientId"])
+                    if sk.get("introDbApiKey"):
+                        patch["introDbApiKey"] = str(sk["introDbApiKey"])
+                    if isinstance(sk.get("autoSkipTypes"), list):
+                        types = {str(t).lower() for t in sk["autoSkipTypes"]}
+                        patch["autoSkipIntro"] = "intro" in types or "mixed-op" in types
+                        patch["autoSkipOutro"] = "outro" in types or "mixed-ed" in types
+                        patch["autoSkipRecap"] = "recap" in types
+                if patch:
+                    shared.update_settings(patch)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "type": parsed_bk["type"],
+                        "addonsAdded": addons_res["added"] if addons_res else 0,
+                        "addonsSkipped": addons_res["skipped"] if addons_res else 0,
+                        "settings": shared.get_settings(include_secrets=self._is_loopback()),
+                    },
+                )
+                return
+
+            if path == "/api/addons":
+                if not self._require_auth_or_local():
+                    return
+                mode = str(payload.get("mode") or "merge").lower()
+                if mode not in ("merge", "replace"):
+                    mode = "merge"
+                if isinstance(payload.get("bundle"), str):
+                    parsed_bundle = parse_addon_bundle_input(payload["bundle"])
+                    if parsed_bundle["error"]:
+                        self._send_json(400, {"error": parsed_bundle["error"]})
+                        return
+                    incoming = parsed_bundle["addons"]
+                elif isinstance(payload.get("addons"), list):
+                    incoming = payload["addons"]
+                else:
+                    self._send_json(400, {"error": "Provide 'bundle' string or 'addons' list"})
+                    return
+                res = shared.set_addons(incoming, mode=mode)
+                self._send_json(200, res)
+                return
+
+            if path == "/api/progress":
+                if not self._require_auth_or_local():
+                    return
+                try:
+                    saved, updated = shared.upsert_progress(payload)
+                    self._send_json(200, {"entry": saved, "updated": updated})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if path == "/api/settings":
+                if not self._is_loopback():
+                    self._send_json(403, {"error": "Settings can only be changed on the PC"})
+                    return
+                saved = shared.update_settings(payload)
+                self._send_json(200, saved)
+                return
+
+            if path == "/api/mpv/launch":
+                if not self._require_auth_or_local():
+                    return
+                stream_url = str(payload.get("url") or "").strip()
+                if not stream_url:
+                    self._send_json(400, {"error": "Stream url is required"})
+                    return
+                settings = shared.get_settings(include_secrets=False)
+                preset = str(payload.get("preset") or settings.get("anime4kPreset") or "BALANCED")
+                anime4k = bool(payload.get("anime4kEnabled", settings.get("anime4kEnabled", True)))
+                start_sec = float(payload.get("startSeconds") or 0.0)
+                headers = {str(k): str(v) for k, v in (payload.get("headers") or {}).items()}
+                pref_audio = [str(x) for x in (payload.get("preferredAudio") or settings.get("preferredAudio") or [])]
+                meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else None
+                try:
+                    res = mpv_launcher.launch(
+                        stream_url=stream_url,
+                        title=str(payload.get("title") or "Anivio"),
+                        start_seconds=start_sec,
+                        headers=headers,
+                        preset=preset,
+                        anime4k_enabled=anime4k,
+                        preferred_audio=pref_audio,
+                        meta=meta,
+                    )
+                    self._send_json(200, res)
+                except FileNotFoundError as exc:
+                    self._send_json(404, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"error": f"Failed to launch MPV: {exc}"})
+                return
+
+            if path == "/api/handoff":
+                if not self._require_auth_or_local():
+                    return
+                stream_url = str(payload.get("streamUrl") or payload.get("url") or "").strip()
+                position_ms = max(0, int(payload.get("positionMs") or 0))
+                duration_ms = max(0, int(payload.get("durationMs") or 0))
+                settings = shared.get_settings(include_secrets=False)
+                target = str(payload.get("target") or settings.get("handoffTarget") or "web").lower()
+                if stream_url:
+                    try:
+                        shared.upsert_progress({
+                            "mediaKey": payload.get("mediaKey"),
+                            "parentMetaId": payload.get("parentMetaId"),
+                            "parentMetaType": payload.get("parentMetaType"),
+                            "videoId": payload.get("videoId"),
+                            "anilistId": payload.get("anilistId"),
+                            "title": payload.get("title"),
+                            "poster": payload.get("poster"),
+                            "episodeTitle": payload.get("episodeTitle"),
+                            "season": payload.get("season"),
+                            "episode": payload.get("episode"),
+                            "positionMs": position_ms,
+                            "durationMs": duration_ms,
+                            "streamUrl": stream_url,
+                            "headers": payload.get("headers") or {},
+                            "source": "mobile-handoff",
+                            "updatedAtMs": int(payload.get("updatedAtMs") or time.time() * 1000),
+                        })
+                    except Exception:
+                        pass
+                handoff = shared.record_handoff(payload)
+                launched_mpv = False
+                if target == "mpv" and stream_url:
+                    try:
+                        mpv_launcher.launch(
+                            stream_url=stream_url,
+                            title=str(payload.get("title") or "Anivio"),
+                            start_seconds=position_ms / 1000.0,
+                            headers={str(k): str(v) for k, v in (payload.get("headers") or {}).items()},
+                            preset=str(payload.get("preset") or settings.get("anime4kPreset") or "BALANCED"),
+                            anime4k_enabled=bool(settings.get("anime4kEnabled", True)),
+                            preferred_audio=list(settings.get("preferredAudio") or []),
+                            meta=handoff,
+                        )
+                        launched_mpv = True
+                    except Exception as exc:
+                        handoff["mpvError"] = str(exc)
+                else:
+                    # Open the PC web app on the local desktop so the handoff plays immediately
+                    try:
+                        webbrowser.open(f"http://127.0.0.1:{port}/app?handoff={handoff['handoffId']}")
+                    except Exception:
+                        pass
+                self._send_json(200, {"ok": True, "handoff": handoff, "target": target, "launchedMpv": launched_mpv})
+                return
+
             if path == "/api/sessions":
-                if not self._require_auth():
+                if not self._require_auth_or_local():
                     return
                 url = str(payload.get("url") or "").strip()
                 if not url:
@@ -1172,7 +1526,7 @@ function revoke(id) {{
             qs = urllib.parse.parse_qs(parsed.query)
             m_sess = re.fullmatch(r"/api/sessions/([a-f0-9]+)", path)
             if m_sess:
-                if not self._require_auth():
+                if not self._require_auth_or_local():
                     return
                 keep_cache = (qs.get("keepCache") or ["0"])[0] in ("1", "true", "True")
                 if keep_cache:
@@ -1180,6 +1534,16 @@ function revoke(id) {{
                 else:
                     transcoder.close_session(m_sess.group(1))
                 self._send_json(200, {"closed": not keep_cache, "cached": keep_cache})
+                return
+
+            if path == "/api/progress":
+                if not self._require_auth_or_local():
+                    return
+                media_key = (qs.get("mediaKey") or [""])[0].strip()
+                if not media_key:
+                    self._send_json(400, {"error": "mediaKey is required"})
+                    return
+                self._send_json(200, {"deleted": shared.delete_progress(media_key)})
                 return
 
             m_dev = re.fullmatch(r"/api/paired/([^/]+)", path)
@@ -1220,14 +1584,18 @@ def main() -> None:
     ok, err = shaders.ensure_shaders()
     print(f"[Anivio Companion] Shaders: {'Ready' if ok else f'Warning: {err}'}")
 
+    bus = EventBus()
+    shared = SharedStateStore(APP_DATA_DIR, bus)
     ffmpeg_bin, ffprobe_bin = resolve_ffmpeg_binaries()
     gpu_name = detect_gpu_name()
     transcoder = TranscodeManager(ffmpeg_bin, ffprobe_bin, shaders)
-    handler = make_handler(state, shaders, transcoder, gpu_name, args.port)
+    mpv_launcher = MpvLauncher(shaders, shared)
+    handler = make_handler(state, shaders, transcoder, gpu_name, args.port, shared, bus, mpv_launcher)
     srv = ThreadingServer(("0.0.0.0", args.port), handler)
 
     uri = state.build_pairing_uri(args.port)
     print(f"\n=== Anivio PC Anime4K Companion ({gpu_name}) ===")
+    print(f"Anivio PC Web App: http://127.0.0.1:{args.port}/app")
     print(f"Pairing Dashboard: http://127.0.0.1:{args.port}/")
     print(f"Manual Pairing PIN: {state.pairing_pin()}")
     if not check_hotspot_firewall_open(args.port):

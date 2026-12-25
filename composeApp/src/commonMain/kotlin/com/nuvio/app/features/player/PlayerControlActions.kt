@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
@@ -86,6 +87,7 @@ internal fun PlayerToolbar(
     onPcEnhanceClick: (() -> Unit)? = null,
     pcEnhanceActive: Boolean = false,
     pcEnhanceLoading: Boolean = false,
+    onContinueOnPcClick: (() -> Unit)? = null,
     onSwitchEngineClick: (() -> Unit)? = null,
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +119,13 @@ internal fun PlayerToolbar(
                 iconSize = 22.dp,
                 inactiveContainerColor = Color.Transparent,
                 onClick = onPcEnhanceClick,
+            )
+        }
+        if (onContinueOnPcClick != null) {
+            PlayerAction(
+                description = "Continue on PC",
+                icon = Icons.Rounded.Cast,
+                onClick = onContinueOnPcClick,
             )
         }
         PlayerAction(
