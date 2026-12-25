@@ -59,6 +59,8 @@
     $("#hudSub").textContent = cfg.subtitle || "";
     $("#a4kSelect").value = cfg.anime4kEnabled ? (cfg.anime4kPreset || "BALANCED") : "OFF";
     $("#speedSelect").value = String(cfg.playbackSpeed || 1);
+    if (typeof cfg.volume === "number") $("#volRange").value = String(cfg.volume);
+    $("#muteBtn").textContent = cfg.muted ? "🔇" : "🔊";
     $("#nextBtn").classList.toggle("hidden", !cfg.hasNext);
     wake();
   });
@@ -68,6 +70,9 @@
     $("#bufferWrap").classList.toggle("hidden", !st.buffering);
     $("#playBtn").textContent = st.paused ? "▶" : "❚❚";
     $("#muteBtn").textContent = st.muted ? "🔇" : "🔊";
+    if (typeof st.volume === "number" && document.activeElement !== $("#volRange")) {
+      $("#volRange").value = String(st.volume);
+    }
     if (!dragging && st.duration > 0) {
       $("#timeTxt").textContent = `${fmt(st.position)} / ${fmt(st.duration)}`;
       $("#playedBar").style.width = `${Math.min(100, (st.position / st.duration) * 100)}%`;
@@ -118,7 +123,11 @@
   $("#back10").onclick = () => cmd("seekBy", { seconds: -10 });
   $("#fwd10").onclick = () => cmd("seekBy", { seconds: 10 });
   $("#muteBtn").onclick = () => cmd("toggleMute");
-  $("#volRange").oninput = (e) => cmd("setVolume", { volume: Number(e.target.value) });
+  $("#volRange").oninput = (e) => {
+    const vol = Number(e.target.value);
+    $("#muteBtn").textContent = vol === 0 ? "🔇" : "🔊";
+    cmd("setVolume", { volume: vol });
+  };
   $("#fsBtn").onclick = () => cmd("toggleFullscreen");
   $("#watchedBtn").onclick = () => cmd("markWatched");
   $("#nextBtn").onclick = () => cmd("nextEpisode");

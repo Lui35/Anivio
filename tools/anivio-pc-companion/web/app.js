@@ -2264,13 +2264,27 @@
     $("#pFwd10Btn").onclick = () => { v.currentTime = Math.min(v.duration || 99999, v.currentTime + 10); };
     $("#pMuteBtn").onclick = () => {
       v.muted = !v.muted;
+      localStorage.setItem("anivio_muted", v.muted ? "1" : "0");
       $("#pMuteBtn").textContent = v.muted ? "🔇" : "🔊";
     };
     $("#pVolRange").oninput = (e) => {
       v.volume = Number(e.target.value);
       v.muted = v.volume === 0;
+      localStorage.setItem("anivio_vol", String(v.volume));
+      localStorage.setItem("anivio_muted", v.muted ? "1" : "0");
       $("#pMuteBtn").textContent = v.muted ? "🔇" : "🔊";
     };
+    // Restore saved volume/mute for web player
+    try {
+      const sv = localStorage.getItem("anivio_vol");
+      const sm = localStorage.getItem("anivio_muted");
+      if (sv !== null && !Number.isNaN(Number(sv))) {
+        v.volume = Math.max(0, Math.min(1, Number(sv)));
+        $("#pVolRange").value = String(v.volume);
+      }
+      if (sm === "1") v.muted = true;
+      $("#pMuteBtn").textContent = v.muted ? "🔇" : "🔊";
+    } catch {}
     $("#pFullscreenBtn").onclick = () => {
       document.fullscreenElement ? document.exitFullscreen() : $("#playerStage").requestFullscreen?.();
     };

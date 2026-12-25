@@ -4,17 +4,21 @@ const path = require("path");
 const fs = require("fs");
 const net = require("net");
 const http = require("http");
+const os = require("os");
 const crypto = require("crypto");
 
 const COMPANION_PORT = 8765;
 const COMPANION_URL = `http://127.0.0.1:${COMPANION_PORT}`;
 const COMPANION_DIR = path.resolve(__dirname, "..", "anivio-pc-companion");
 const ICON_PATH = path.join(COMPANION_DIR, "web", "assets", "icon.png");
-const SHADERS_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(require("os").homedir(), ".anivio-companion"),
-  "AnivioCompanion",
-  "shaders"
+const DATA_DIR = path.join(
+  process.env.LOCALAPPDATA || path.join(os.homedir(), ".anivio-companion"),
+  "AnivioCompanion"
 );
+const SHADERS_DIR = path.join(DATA_DIR, "shaders");
+const DESKTOP_PREFS_PATH = path.join(DATA_DIR, "desktop_prefs.json");
+const MPV_LOG_PATH = path.join(os.tmpdir(), "anivio-desktop-mpv.log");
+const APP_LOG_PATH = path.join(os.tmpdir(), "anivio-desktop.log");
 
 const PRESET_SHADERS = {
   FAST: ["Anime4K_Clamp_Highlights.glsl", "Anime4K_Restore_CNN_M.glsl", "Anime4K_Upscale_CNN_x2_M.glsl"],
@@ -42,12 +46,42 @@ const PRESET_SHADERS = {
   ],
 };
 
+function logLine(msg) {
+  try {
+    fs.appendFileSync(APP_LOG_PATH, `[${new Date().toISOString()}] ${msg}\n`);
+  } catch {}
+}
+
+function loadDesktopPrefs() {
+  try {
+    if (fs.existsSync(DESKTOP_PREFS_PATH)) {
+      const p = JSON.parse(fs.readFileSync(DESKTOP_PREFS_PATH, "utf8"));
+      return {
+        volume: typeof p.volume === "number" ? Math.max(0, Math.min(130, p.volume)) : 100,
+        muted: Boolean(p.muted),
+      };
+    }
+  } catch {}
+  return { volume: 100, muted: false };
+}
+
+function saveDesktopPrefs(patch) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const next = { ...loadDesktopPrefs(), ...patch };
+    fs.writeFileSync(DESKTOP_PREFS_PATH, JSON.stringify(next, null, 2));
+    return next;
+  } catch {
+    return loadDesktopPrefs();
+  }
+}
+
+let desktopPrefs = loadDesktopPrefs();
 let mainWin = null;
-let videoWin = null;
 let hudWin = null;
 let companionProc = null;
 
-// Active embedded MPV session state
+// Active native MPV session state
 let mpv = {
   proc: null,
   pipe: null,
@@ -63,8 +97,8 @@ let mpv = {
     position: 0,
     duration: 0,
     paused: false,
-    volume: 100,
-    muted: false,
+    volume: desktopPrefs.volume,
+    muted: desktopPrefs.muted,
     speed: 1,
     buffering: true,
     aid: null,
@@ -96,7 +130,7 @@ function resolveShaderPaths(preset) {
 
 function checkCompanionUp() {
   return new Promise((resolve) => {
-    const req = http.get(`${COMPANION_URL}/api/status`, { timeout: 1200 }, (res) => {
+    const req = http.get(`${COMPANION_URL}/api/status`, { timeout: 1500 }, (res) => {
       res.resume();
       resolve(res.statusCode >= 200 && res.statusCode < 500);
     });
@@ -108,7 +142,11 @@ function checkCompanionUp() {
 async function ensureCompanionRunning() {
   if (await checkCompanionUp()) return;
   const serverScript = path.join(COMPANION_DIR, "server.py");
-  if (!fs.existsSync(serverScript)) return;
+  if (!fs.existsSync(serverScript)) {
+    logLine(`server.py not found at ${serverScript}`);
+    return;
+  }
+  logLine("Starting local Companion server.py...");
   companionProc = spawn("python", [serverScript, "--port", String(COMPANION_PORT), "--no-browser"], {
     cwd: COMPANION_DIR,
     windowsHide: true,
@@ -116,8 +154,12 @@ async function ensureCompanionRunning() {
   });
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 250));
-    if (await checkCompanionUp()) break;
+    if (await checkCompanionUp()) {
+      logLine("Companion server is UP.");
+      return;
+    }
   }
+  logLine("Timed out waiting for Companion server.");
 }
 
 function postJson(urlPath, body) {
@@ -137,17 +179,15 @@ function postJson(urlPath, body) {
   });
 }
 
-function getHwndString(win) {
-  const buf = win.getNativeWindowHandle();
-  if (buf.length >= 8) return buf.readBigUInt64LE(0).toString();
-  return buf.readUInt32LE(0).toString();
-}
-
 function syncOverlayBounds() {
   if (!mainWin || mainWin.isDestroyed()) return;
   const bounds = mainWin.getContentBounds();
-  if (videoWin && !videoWin.isDestroyed()) videoWin.setBounds(bounds);
-  if (hudWin && !hudWin.isDestroyed()) hudWin.setBounds(bounds);
+  if (hudWin && !hudWin.isDestroyed()) {
+    hudWin.setBounds(bounds);
+  }
+  if (mpv.socket && !mpv.socket.destroyed) {
+    mpvSend(["set_property", "geometry", `${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`]);
+  }
 }
 
 function mpvSend(command) {
@@ -183,6 +223,7 @@ function connectMpvIpc(pipeName) {
     if (!mpv.proc || mpv.proc.exitCode !== null) return;
     const sock = net.createConnection(pipeName);
     sock.once("connect", () => {
+      logLine("MPV IPC connected.");
       mpv.socket = sock;
       mpv.buf = "";
       sock.on("data", (chunk) => {
@@ -201,11 +242,12 @@ function connectMpvIpc(pipeName) {
           } catch {}
         }
       });
+      syncOverlayBounds();
       startMpvPolling();
     });
     sock.on("error", () => {
       sock.destroy();
-      if (attempts++ < 40) setTimeout(tryConnect, 150);
+      if (attempts++ < 60) setTimeout(tryConnect, 150);
     });
   };
   tryConnect();
@@ -231,7 +273,7 @@ function startMpvPolling() {
     if (typeof pos === "number") mpv.state.position = pos;
     if (typeof dur === "number") mpv.state.duration = dur;
     if (typeof paused === "boolean") mpv.state.paused = paused;
-    if (typeof vol === "number") mpv.state.volume = vol;
+    if (typeof vol === "number") mpv.state.volume = Math.round(vol);
     if (typeof muted === "boolean") mpv.state.muted = muted;
     if (typeof speed === "number") mpv.state.speed = speed;
     mpv.state.buffering = Boolean(idle && !paused && (!dur || pos < 0.2));
@@ -253,7 +295,6 @@ function startMpvPolling() {
       hudWin.webContents.send("hud:state", mpv.state);
     }
 
-    // Sync watch progress every ~5s
     if (mpv.meta && mpv.state.position > 0 && Math.abs(mpv.state.position - mpv.lastSyncedPos) >= 5) {
       pushProgress(false);
     }
@@ -307,7 +348,6 @@ async function closeEmbeddedPlayer(notifyMain = true) {
     mpv.proc = null;
   }
   if (hudWin && !hudWin.isDestroyed()) { hudWin.close(); hudWin = null; }
-  if (videoWin && !videoWin.isDestroyed()) { videoWin.close(); videoWin = null; }
   const lastMeta = mpv.meta;
   mpv.meta = null;
   mpv.lastSyncedPos = -1;
@@ -322,61 +362,29 @@ async function openEmbeddedPlayer(payload) {
   await closeEmbeddedPlayer(false);
   if (!mainWin || mainWin.isDestroyed()) return { ok: false, error: "No window" };
 
+  desktopPrefs = loadDesktopPrefs();
   const bounds = mainWin.getContentBounds();
-  videoWin = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    frame: false,
-    parent: mainWin,
-    backgroundColor: "#000000",
-    show: true,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-  });
-
-  hudWin = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    frame: false,
-    transparent: true,
-    parent: videoWin,
-    backgroundColor: "#00000000",
-    show: false,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    webPreferences: {
-      preload: path.join(__dirname, "hud-preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
-  await hudWin.loadFile(path.join(__dirname, "hud.html"));
-
-  const wid = getHwndString(videoWin);
   const pipeName = `\\\\.\\pipe\\anivio-desktop-mpv-${crypto.randomBytes(4).toString("hex")}`;
   const mpvBin = findMpvBinary();
   const preset = String(payload.preset || "BALANCED").toUpperCase();
   const a4kOn = Boolean(payload.anime4kEnabled);
 
+  // Use native borderless MPV window (avoids Electron D3D compositor black-screen over --wid!)
   const args = [
-    `--wid=${wid}`,
+    "--no-border",
+    "--ontop",
+    "--force-window=immediate",
+    `--geometry=${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`,
     "--hwdec=auto-safe",
     "--profile=high-quality",
     "--keep-open=yes",
     "--osc=no",
     "--osd-level=0",
-    "--force-window=yes",
-    "--no-border",
+    "--autofit-larger=100%x100%",
+    `--volume=${desktopPrefs.volume}`,
+    `--mute=${desktopPrefs.muted ? "yes" : "no"}`,
     `--input-ipc-server=${pipeName}`,
+    `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
     "--slang=eng,en,ara,ar",
     `--alang=${(payload.preferredAudio || ["jpn", "ja", "eng"]).join(",")}`,
@@ -399,6 +407,8 @@ async function openEmbeddedPlayer(payload) {
   }
   args.push(payload.streamUrl);
 
+  logLine(`Launching MPV: ${mpvBin} (${preset}, a4k=${a4kOn}, vol=${desktopPrefs.volume}, mute=${desktopPrefs.muted})`);
+
   mpv.meta = payload;
   mpv.pipe = pipeName;
   mpv.lastSyncedPos = -1;
@@ -407,8 +417,8 @@ async function openEmbeddedPlayer(payload) {
     position: Number(payload.startSeconds || 0),
     duration: 0,
     paused: false,
-    volume: 100,
-    muted: false,
+    volume: desktopPrefs.volume,
+    muted: desktopPrefs.muted,
     speed: Number(payload.playbackSpeed || 1),
     buffering: true,
     aid: null,
@@ -419,9 +429,34 @@ async function openEmbeddedPlayer(payload) {
   };
 
   mpv.proc = spawn(mpvBin, args, { windowsHide: false, stdio: "ignore" });
-  mpv.proc.on("exit", () => {
+  mpv.proc.on("exit", (code) => {
+    logLine(`MPV exited with code ${code}`);
     if (mpv.proc) closeEmbeddedPlayer(true);
   });
+
+  // Transparent frameless HUD overlay docked directly above the borderless MPV window
+  hudWin = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    backgroundColor: "#00000000",
+    show: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, "hud-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  hudWin.setAlwaysOnTop(true, "screen-saver");
+  await hudWin.loadFile(path.join(__dirname, "hud.html"));
 
   hudWin.webContents.send("hud:init", {
     title: payload.title || "Anivio",
@@ -429,6 +464,8 @@ async function openEmbeddedPlayer(payload) {
     anime4kEnabled: a4kOn,
     anime4kPreset: preset,
     playbackSpeed: Number(payload.playbackSpeed || 1),
+    volume: desktopPrefs.volume,
+    muted: desktopPrefs.muted,
     skipIntervals: payload.skipIntervals || [],
     autoSkipIntro: Boolean(payload.autoSkipIntro),
     autoSkipOutro: Boolean(payload.autoSkipOutro),
@@ -452,11 +489,28 @@ function createMainWindow() {
     title: "Anivio",
     icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWin.once("ready-to-show", () => {
+    mainWin.show();
+    mainWin.focus();
+  });
+
+  mainWin.webContents.on("did-fail-load", (_, code, desc, url) => {
+    logLine(`did-fail-load: ${code} ${desc} (${url})`);
+    setTimeout(() => {
+      if (mainWin && !mainWin.isDestroyed()) mainWin.loadURL(`${COMPANION_URL}/app`);
+    }, 1000);
+  });
+
+  mainWin.webContents.on("console-message", (_, level, msg) => {
+    if (level >= 2) logLine(`console[${level}]: ${msg}`);
   });
 
   mainWin.loadURL(`${COMPANION_URL}/app`);
@@ -495,12 +549,22 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
     case "seekBy":
       await mpvSend(["seek", Number(args.seconds || 0), "relative"]);
       break;
-    case "setVolume":
-      await mpvSend(["set_property", "volume", Math.max(0, Math.min(130, Number(args.volume || 100)))]);
+    case "setVolume": {
+      const vol = Math.max(0, Math.min(130, Math.round(Number(args.volume || 100))));
+      desktopPrefs = saveDesktopPrefs({ volume: vol, muted: vol === 0 ? true : false });
+      mpv.state.volume = vol;
+      mpv.state.muted = desktopPrefs.muted;
+      await mpvSend(["set_property", "volume", vol]);
+      await mpvSend(["set_property", "mute", desktopPrefs.muted ? "yes" : "no"]);
       break;
-    case "toggleMute":
-      await mpvSend(["cycle", "mute"]);
+    }
+    case "toggleMute": {
+      const nextMuted = !mpv.state.muted;
+      desktopPrefs = saveDesktopPrefs({ muted: nextMuted });
+      mpv.state.muted = nextMuted;
+      await mpvSend(["set_property", "mute", nextMuted ? "yes" : "no"]);
       break;
+    }
     case "setSpeed":
       await mpvSend(["set_property", "speed", Number(args.speed || 1)]);
       break;
