@@ -230,6 +230,20 @@
     wake();
   }
 
+  function formatSyncSuccess(res) {
+    const off = `${res.offsetSec >= 0 ? "+" : ""}${res.offsetSec.toFixed(2)}s`;
+    const pct = Math.round((res.confidence || 0) * 100);
+    if (res.method === "mkv-cues") {
+      const lbl = res.trackLabel || "MKV Cues";
+      return `✓ Auto synced (${off} · ${lbl} · ${pct}% match)`;
+    }
+    if (res.method === "audio") {
+      return `✓ Auto synced via audio (${off} · ${pct}% match)`;
+    }
+    const trackNote = res.trackLabel ? ` · ${res.trackLabel}` : "";
+    return `✓ Auto synced (${off} · ${pct}% match${trackNote})`;
+  }
+
   async function runAutoSync() {
     if (!selectedExternalUrl || subBusy) {
       if (!selectedExternalUrl) setSyncMsg("Pick an add-on subtitle first.", "warn");
@@ -238,7 +252,7 @@
     subBusy = true;
     syncState = "syncing";
     syncErrorMsg = "";
-    setSyncMsg("⟳ Auto-syncing with embedded track via FFmpeg…", "busy");
+    setSyncMsg("⟳ Auto-syncing (MKV Cues / Audio)…", "busy");
     $("#autoSyncBtn").disabled = true;
     $("#tracksAutoSyncBtn").disabled = true;
     renderSubsModal();
@@ -252,10 +266,7 @@
       syncOffsetSec = res.offsetSec;
       currentSubDelay = res.offsetSec;
       $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
-      const pct = Math.round((res.confidence || 0) * 100);
-      const via = res.method === "audio" ? " via audio" : "";
-      const trackNote = res.trackLabel && res.method !== "audio" ? ` · ${res.trackLabel}` : "";
-      setSyncMsg(`✓ Auto synced${via} (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match${trackNote})`);
+      setSyncMsg(formatSyncSuccess(res));
     } else {
       syncState = "failed";
       syncErrorMsg = res?.error || "Could not find a confident match.";
@@ -389,8 +400,8 @@
         selectedExternalUrl = sub.url;
         syncedUrl = null;
         syncErrorMsg = "";
-        syncState = initCfg.autoSyncSubs ? "syncing" : "loading";
-        setSyncMsg(initCfg.autoSyncSubs ? "⟳ Loading & auto-syncing with FFmpeg…" : "Loading subtitle…", "busy");
+        syncState = initCfg.autoSyncSubs !== false ? "syncing" : "loading";
+        setSyncMsg(initCfg.autoSyncSubs !== false ? "⟳ Loading & auto-syncing (MKV Cues / Audio)…" : "Loading subtitle…", "busy");
         renderSubsModal();
 
         const res = await cmd("addExternalSub", {
@@ -409,9 +420,7 @@
           syncOffsetSec = res.offsetSec;
           currentSubDelay = res.offsetSec;
           $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
-          const pct = Math.round((res.confidence || 0) * 100);
-          const via = res.method === "audio" ? " via audio" : "";
-          setSyncMsg(`✓ Auto synced${via} (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match)`);
+          setSyncMsg(formatSyncSuccess(res));
         } else if (res.skippedAutoSync) {
           syncState = "off";
           setSyncMsg("Loaded · Auto-sync is off — click Auto Sync or enable in Settings", "muted");

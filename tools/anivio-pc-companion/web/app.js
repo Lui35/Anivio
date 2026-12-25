@@ -1416,7 +1416,10 @@
   function renderSettings() {
     if (state.settingsSubPage === "addons") return renderAddonsPage();
     if (state.settingsSubPage === "anilist") return renderAniListPage();
-    if (state.settingsSubPage === "pc") return renderPcSettingsPage();
+    if (state.settingsSubPage === "playback" || state.settingsSubPage === "pc") return renderPlaybackSettingsPage();
+    if (state.settingsSubPage === "subtitles") return renderSubtitlesSettingsPage();
+    if (state.settingsSubPage === "skip") return renderSkipSettingsPage();
+    if (state.settingsSubPage === "anime4k") return renderAnime4kSettingsPage();
     if (state.settingsSubPage === "layout") return renderLayoutSettingsPage();
     if (state.settingsSubPage === "posters") return renderPosterSettingsPage();
     if (state.settingsSubPage === "details") return renderDetailsSettingsPage();
@@ -1473,10 +1476,31 @@
             </div>
             <span class="muted">›</span>
           </div>
-          <div class="nuvio-row clickable" data-sub="pc">
+          <div class="nuvio-row clickable" data-sub="playback">
             <div>
-              <strong>Video, Skip &amp; Anime4K</strong>
-              <div class="muted small">IntroDB · SkipDB · AniSkip · ${s.anime4kEnabled ? s.anime4kPreset : "Anime4K Off"} · ${s.handoffTarget.toUpperCase()}</div>
+              <strong>Playback &amp; Tracks</strong>
+              <div class="muted small">Audio: ${esc((Array.isArray(s.preferredAudio) ? s.preferredAudio[0] : "jpn").toUpperCase())} · Subtitles: ${esc((s.preferredSubLang || "eng").toUpperCase())} · Speed: ${Number(s.playbackSpeed || 1)}×</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+          <div class="nuvio-row clickable" data-sub="subtitles">
+            <div>
+              <strong>Subtitles &amp; Auto-Sync</strong>
+              <div class="muted small">Auto-Sync: ${s.autoSyncSubs !== false ? "On" : "Off"} · Fast MKV Cues (incl. PGS) + Audio fallback</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+          <div class="nuvio-row clickable" data-sub="skip">
+            <div>
+              <strong>Skip Segments</strong>
+              <div class="muted small">IntroDB · SkipDB · AniSkip · Key: ${esc((s.skipShortcut || "off").toUpperCase())} · Outro card: ${s.showNextAtOutro !== false ? "On" : "Off"}</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+          <div class="nuvio-row clickable" data-sub="anime4k">
+            <div>
+              <strong>Anime4K Enhancement</strong>
+              <div class="muted small">${s.anime4kEnabled ? `Enabled · ${esc(s.anime4kPreset || "ULTRA")} · ${esc(s.anime4kResolution || "P2160")}` : "Disabled"}</div>
             </div>
             <span class="muted">›</span>
           </div>
@@ -1774,71 +1798,15 @@
     `;
   }
 
-  function renderPcSettingsPage() {
+  function renderPlaybackSettingsPage() {
     const s = state.settings;
     return `
       <div class="page-pad" style="max-width:760px">
         <div class="row-flex">
           <button class="circle-btn" data-sub="root">←</button>
-          <h1 class="page-title">Video, Skip &amp; Anime4K</h1>
+          <h1 class="page-title">Playback &amp; Tracks</h1>
         </div>
         <div class="nuvio-group">
-          <div class="nuvio-row">
-            <div>
-              <strong>Timeline Segment Colors</strong>
-              <div class="muted small">Color Intro, Recap, Outro, Preview &amp; Post-Credits on the progress bar</div>
-              <div class="badge-row" style="margin-top:8px">
-                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#53d8ff;margin-right:5px"></span>Intro</span>
-                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffc65c;margin-right:5px"></span>Recap</span>
-                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ba98ff;margin-right:5px"></span>Outro / Credits</span>
-                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff8699;margin-right:5px"></span>Preview</span>
-                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#56e3ad;margin-right:5px"></span>Post-Credits</span>
-              </div>
-            </div>
-            <label class="switch"><input type="checkbox" id="vidShowSegments" ${s.showTimelineSegments !== false ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
-          <div class="nuvio-row">
-            <div><strong>Next Episode Popup at Outro</strong><div class="muted small">Show mobile-style Next Episode card when the outro starts</div></div>
-            <label class="switch"><input type="checkbox" id="vidNextOutro" ${s.showNextAtOutro !== false ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
-          <div class="nuvio-row" style="flex-direction:column;align-items:stretch;gap:10px">
-            <div>
-              <strong>Auto-Skip Segments</strong>
-              <div class="muted small">Choose which segments skip automatically (IntroDB, SkipDB &amp; AniSkip)</div>
-            </div>
-            <div class="chip-row">
-              ${[
-                ["intro", "Intro"],
-                ["mixed-op", "Mixed Intro"],
-                ["recap", "Recap"],
-                ["outro", "Outro"],
-                ["mixed-ed", "Mixed Outro"],
-                ["preview", "Preview"],
-                ["movie-credits", "Movie Credits"],
-              ].map(([key, label]) => {
-                const activeSet = new Set(Array.isArray(s.autoSkipTypes) ? s.autoSkipTypes : []);
-                if (s.autoSkipIntro) activeSet.add("intro");
-                if (s.autoSkipOutro) activeSet.add("outro");
-                if (s.autoSkipRecap) activeSet.add("recap");
-                return `<button type="button" class="chip ${activeSet.has(key) ? "active" : ""}" data-autoskip-type="${key}">${label}</button>`;
-              }).join("")}
-            </div>
-          </div>
-          <div class="nuvio-row">
-            <div><strong>Skip Segment Key</strong><div class="muted small">Shortcut to skip Intro / Recap / Outro when the skip button is visible</div></div>
-            <select id="vidSkipShortcut" style="width:auto">
-              ${[
-                ["off", "Off"],
-                ["space", "Space"],
-                ["f", "F"],
-                ["both", "Space or F"],
-              ].map(([code, lbl]) => `<option value="${code}" ${(s.skipShortcut || "off") === code ? "selected" : ""}>${lbl}</option>`).join("")}
-            </select>
-          </div>
-          <div class="nuvio-row">
-            <div><strong>Auto Sync Subtitle</strong><div class="muted small">Aligns add-on subtitles via embedded text track or audio speech matching</div></div>
-            <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs !== false ? "checked" : ""} /><span class="slider"></span></label>
-          </div>
           <div class="nuvio-row">
             <div><strong>Default Audio Language</strong><div class="muted small">Preferred audio track selected automatically when playing</div></div>
             <select id="vidPrefAudioLang" style="width:auto">
@@ -1873,25 +1841,136 @@
               ].map(([code, lbl]) => `<option value="${code}" ${(s.preferredSubLang || "eng") === code ? "selected" : ""}>${lbl}</option>`).join("")}
             </select>
           </div>
+          <div class="nuvio-row">
+            <div><strong>Default Playback Speed</strong><div class="muted small">Applied automatically when opening an episode</div></div>
+            <select id="vidSpeed" style="width:auto">${["0.75", "1", "1.25", "1.5", "2"].map((sp) => `<option value="${sp}" ${String(s.playbackSpeed || 1) === sp ? "selected" : ""}>${sp}×</option>`).join("")}</select>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Continue on PC Target</strong><div class="muted small">Where phone handoffs open on this PC</div></div>
+            <select id="pcHandoff" style="width:auto"><option value="web" ${s.handoffTarget === "web" ? "selected" : ""}>Anivio Desktop / Web</option><option value="mpv" ${s.handoffTarget === "mpv" ? "selected" : ""}>External MPV + Anime4K</option></select>
+          </div>
         </div>
+      </div>
+    `;
+  }
 
+  function renderSubtitlesSettingsPage() {
+    const s = state.settings;
+    return `
+      <div class="page-pad" style="max-width:760px">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root">←</button>
+          <h1 class="page-title">Subtitles &amp; Auto-Sync</h1>
+        </div>
+        <div class="nuvio-group">
+          <div class="nuvio-row">
+            <div><strong>Auto Sync Add-on Subtitles</strong><div class="muted small">Automatically align timing whenever you select an add-on subtitle</div></div>
+            <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+        </div>
         <div class="nuvio-card">
-          <strong>PC Enhancement &amp; Playback</strong>
-          <label class="small muted">Anime4K Upscaling</label>
-          <select id="pcA4kOn"><option value="true" ${s.anime4kEnabled ? "selected" : ""}>On</option><option value="false" ${!s.anime4kEnabled ? "selected" : ""}>Off</option></select>
-          <label class="small muted">Shader Preset</label>
-          <select id="pcA4kPreset">${["FAST", "BALANCED", "HIGH", "ULTRA"].map((p) => `<option value="${p}" ${s.anime4kPreset === p ? "selected" : ""}>${p}</option>`).join("")}</select>
-          <label class="small muted">Target Resolution</label>
-          <select id="pcA4kRes"><option value="ORIGINAL" ${s.anime4kResolution === "ORIGINAL" ? "selected" : ""}>Original</option><option value="P1440" ${s.anime4kResolution === "P1440" ? "selected" : ""}>1440p (2K)</option><option value="P2160" ${s.anime4kResolution === "P2160" ? "selected" : ""}>2160p (4K)</option></select>
-          <label class="small muted">Default Playback Speed</label>
-          <select id="vidSpeed">${["0.75", "1", "1.25", "1.5", "2"].map((sp) => `<option value="${sp}" ${String(s.playbackSpeed || 1) === sp ? "selected" : ""}>${sp}×</option>`).join("")}</select>
-          <label class="small muted">Continue on PC Target</label>
-          <select id="pcHandoff"><option value="web" ${s.handoffTarget === "web" ? "selected" : ""}>Anivio Web Player</option><option value="mpv" ${s.handoffTarget === "mpv" ? "selected" : ""}>Native MPV + Anime4K</option></select>
+          <strong>3-Tier Sync Engine (matches Anivio Mobile)</strong>
+          <div class="muted small" style="line-height:1.6">
+            1. <b>MKV Cues HTTP-Range Index</b> — reads only the small Matroska header &amp; Cues table (no full video download!). Works on <b>image-based PGS</b>, ASS, SSA &amp; SRT tracks, prefetched in the background when playback starts.<br/>
+            2. <b>Embedded Text Track</b> — FFmpeg fallback for MP4/AVI or files without Cues.<br/>
+            3. <b>Audio Speech Match (VAD)</b> — NumPy FFT cross-correlation against the 250–3400 Hz speech band if no subtitle index exists.
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSkipSettingsPage() {
+    const s = state.settings;
+    return `
+      <div class="page-pad" style="max-width:760px">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root">←</button>
+          <h1 class="page-title">Skip Segments</h1>
+        </div>
+        <div class="nuvio-group">
+          <div class="nuvio-row">
+            <div>
+              <strong>Timeline Segment Colors</strong>
+              <div class="muted small">Color Intro, Recap, Outro, Preview &amp; Post-Credits on the progress bar</div>
+              <div class="badge-row" style="margin-top:8px">
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#53d8ff;margin-right:5px"></span>Intro</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffc65c;margin-right:5px"></span>Recap</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ba98ff;margin-right:5px"></span>Outro / Credits</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff8699;margin-right:5px"></span>Preview</span>
+                <span class="badge"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#56e3ad;margin-right:5px"></span>Post-Credits</span>
+              </div>
+            </div>
+            <label class="switch"><input type="checkbox" id="vidShowSegments" ${s.showTimelineSegments !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Next Episode Popup at Outro</strong><div class="muted small">Show mobile-style Next Episode card when the outro starts</div></div>
+            <label class="switch"><input type="checkbox" id="vidNextOutro" ${s.showNextAtOutro !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Skip Segment Key</strong><div class="muted small">Shortcut to skip Intro / Recap / Outro when the skip button is visible</div></div>
+            <select id="vidSkipShortcut" style="width:auto">
+              ${[
+                ["off", "Off"],
+                ["space", "Space"],
+                ["f", "F"],
+                ["both", "Space or F"],
+              ].map(([code, lbl]) => `<option value="${code}" ${(s.skipShortcut || "off") === code ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
+          </div>
+          <div class="nuvio-row" style="flex-direction:column;align-items:stretch;gap:10px">
+            <div>
+              <strong>Auto-Skip Segments</strong>
+              <div class="muted small">Choose which segments skip automatically (IntroDB, SkipDB &amp; AniSkip)</div>
+            </div>
+            <div class="chip-row">
+              ${[
+                ["intro", "Intro"],
+                ["mixed-op", "Mixed Intro"],
+                ["recap", "Recap"],
+                ["outro", "Outro"],
+                ["mixed-ed", "Mixed Outro"],
+                ["preview", "Preview"],
+                ["movie-credits", "Movie Credits"],
+              ].map(([key, label]) => {
+                const activeSet = new Set(Array.isArray(s.autoSkipTypes) ? s.autoSkipTypes : []);
+                if (s.autoSkipIntro) activeSet.add("intro");
+                if (s.autoSkipOutro) activeSet.add("outro");
+                if (s.autoSkipRecap) activeSet.add("recap");
+                return `<button type="button" class="chip ${activeSet.has(key) ? "active" : ""}" data-autoskip-type="${key}">${label}</button>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="nuvio-card">
+          <strong>Skip Provider API Keys (optional)</strong>
           <label class="small muted">IntroDB API Key (optional for submissions)</label>
           <input class="field-input" id="skipIntroDbKey" type="password" value="${esc(s.introDbApiKey || "")}" placeholder="Paste IntroDB API key" />
           <label class="small muted">Anime-Skip Client ID (optional)</label>
           <input class="field-input" id="skipAnimeSkipId" type="password" value="${esc(s.animeSkipClientId || "")}" placeholder="Paste Anime-Skip Client ID" />
-          <button class="btn-primary" id="pcSaveBtn">Save Video Preferences</button>
+          <button class="btn-primary" id="skipSaveBtn">Save API Keys</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAnime4kSettingsPage() {
+    const s = state.settings;
+    return `
+      <div class="page-pad" style="max-width:760px">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root">←</button>
+          <h1 class="page-title">Anime4K Enhancement</h1>
+        </div>
+        <div class="nuvio-card">
+          <p class="muted small" style="margin:0">Real-time GPU GLSL upscaling inside MPV. You can quickly toggle Anime4K on/off inside the player HUD, while preset quality is controlled here.</p>
+          <label class="small muted">Anime4K Upscaling</label>
+          <select id="pcA4kOn"><option value="true" ${s.anime4kEnabled ? "selected" : ""}>On</option><option value="false" ${!s.anime4kEnabled ? "selected" : ""}>Off</option></select>
+          <label class="small muted">Shader Preset</label>
+          <select id="pcA4kPreset">${["FAST", "BALANCED", "HIGH", "ULTRA"].map((p) => `<option value="${p}" ${(s.anime4kPreset || "ULTRA") === p ? "selected" : ""}>${p}</option>`).join("")}</select>
+          <label class="small muted">Target Resolution</label>
+          <select id="pcA4kRes"><option value="ORIGINAL" ${s.anime4kResolution === "ORIGINAL" ? "selected" : ""}>Original</option><option value="P1440" ${s.anime4kResolution === "P1440" ? "selected" : ""}>1440p (2K)</option><option value="P2160" ${(s.anime4kResolution || "P2160") === "P2160" ? "selected" : ""}>2160p (4K)</option></select>
+          <button class="btn-primary" id="a4kSaveBtn">Save Anime4K Settings</button>
         </div>
       </div>
     `;
@@ -2310,29 +2389,29 @@
     const bindInstant = (sel, fn) => { const el = $(sel); if (el) el.onchange = fn; };
     bindInstant("#vidShowSegments", () => saveVideoPatch({ showTimelineSegments: $("#vidShowSegments").checked }));
     bindInstant("#vidNextOutro", () => saveVideoPatch({ showNextAtOutro: $("#vidNextOutro").checked }));
-    bindInstant("#vidAutoSyncSubs", () => saveVideoPatch({ autoSyncSubs: $("#vidAutoSyncSubs").checked }));
+    bindInstant("#vidAutoSyncSubs", () => saveVideoPatch({ autoSyncSubs: $("#vidAutoSyncSubs").checked }, "Auto-sync updated!"));
     bindInstant("#vidSkipShortcut", () => saveVideoPatch({ skipShortcut: $("#vidSkipShortcut").value }, "Skip shortcut updated!"));
     bindInstant("#vidPrefAudioLang", () => saveVideoPatch({ preferredAudio: buildPrefAudioList($("#vidPrefAudioLang").value) }, "Default audio updated!"));
     bindInstant("#vidPrefSubLang", () => saveVideoPatch({ preferredSubLang: $("#vidPrefSubLang").value }, "Default subtitles updated!"));
+    bindInstant("#vidSpeed", () => saveVideoPatch({ playbackSpeed: Number($("#vidSpeed").value || 1) }, "Playback speed updated!"));
+    bindInstant("#pcHandoff", () => saveVideoPatch({ handoffTarget: $("#pcHandoff").value }, "Handoff target updated!"));
+    bindInstant("#pcA4kOn", () => saveVideoPatch({ anime4kEnabled: $("#pcA4kOn").value === "true" }).then(updateHeader));
+    bindInstant("#pcA4kPreset", () => saveVideoPatch({ anime4kPreset: $("#pcA4kPreset").value }).then(updateHeader));
+    bindInstant("#pcA4kRes", () => saveVideoPatch({ anime4kResolution: $("#pcA4kRes").value }));
 
-    const pcSave = $("#pcSaveBtn");
-    if (pcSave) pcSave.onclick = async () => {
-      const patch = {
+    const skipSave = $("#skipSaveBtn");
+    if (skipSave) skipSave.onclick = () => saveVideoPatch({
+      introDbApiKey: ($("#skipIntroDbKey").value || "").trim(),
+      animeSkipClientId: ($("#skipAnimeSkipId").value || "").trim(),
+    }, "Skip API keys saved!");
+
+    const a4kSave = $("#a4kSaveBtn");
+    if (a4kSave) a4kSave.onclick = async () => {
+      await saveVideoPatch({
         anime4kEnabled: $("#pcA4kOn").value === "true",
         anime4kPreset: $("#pcA4kPreset").value,
         anime4kResolution: $("#pcA4kRes").value,
-        handoffTarget: $("#pcHandoff").value,
-        showTimelineSegments: $("#vidShowSegments").checked,
-        showNextAtOutro: $("#vidNextOutro").checked,
-        skipShortcut: $("#vidSkipShortcut").value,
-        autoSyncSubs: $("#vidAutoSyncSubs").checked,
-        preferredAudio: buildPrefAudioList($("#vidPrefAudioLang").value),
-        preferredSubLang: $("#vidPrefSubLang").value,
-        playbackSpeed: Number($("#vidSpeed").value || 1),
-        introDbApiKey: ($("#skipIntroDbKey").value || "").trim(),
-        animeSkipClientId: ($("#skipAnimeSkipId").value || "").trim(),
-      };
-      await saveVideoPatch(patch, "Video & Skip preferences saved!");
+      }, "Anime4K settings saved!");
       updateHeader();
     };
 

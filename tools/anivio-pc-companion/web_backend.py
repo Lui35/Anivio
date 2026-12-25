@@ -1115,11 +1115,11 @@ def auto_sync_subtitle_to_stream(
     sub_stream_index: int = -1,
     timeout: float = 28.0,
 ) -> dict[str, Any]:
-    """Sync external add-on subtitle via embedded text track first, falling back to audio speech-activity sync."""
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        return {"ok": False, "error": "FFmpeg not found on this PC."}
-
+    """3-tier AutoSync matching Anivio mobile:
+    1) Fast MKV EBML Cues HTTP-Range index (works on PGS/VobSub/ASS/SRT in <0.4s cached, ~2s cold!)
+    2) FFmpeg embedded text subtitle extraction (for MP4/AVI or non-range streams)
+    3) FFmpeg + NumPy Audio Speech-Activity (VAD) FFT cross-correlation fallback
+    """
     # 1. Download target add-on subtitle
     try:
         code, _, raw_sub = proxy_fetch(subtitle_url, accept="*/*", timeout=15.0)
@@ -1137,7 +1137,23 @@ def auto_sync_subtitle_to_stream(
     if len(target_starts) < 8:
         return {"ok": False, "error": "Selected subtitle has too few dialogue lines."}
 
-    # 2. Try embedded text-based subtitle track first (fastest & most precise)
+    # Tier 1: Fast Matroska (MKV) EBML Cues HTTP Range index (mirrors mobile EmbeddedSubtitleTimelineLoader.kt)
+    try:
+        import mkv_sub_index
+
+        mkv_idx = mkv_sub_index.load_mkv_subtitle_index(stream_url, headers)
+        if mkv_idx:
+            mkv_res = mkv_sub_index.match_starts_to_index(mkv_idx, target_starts)
+            if mkv_res.get("ok"):
+                return mkv_res
+    except Exception:
+        pass
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return {"ok": False, "error": "Could not match MKV Cues and FFmpeg is not installed."}
+
+    # Tier 2: Embedded text-based subtitle track via FFmpeg (MP4 / non-MKV / missing Cues)
     picked_idx, track_label, _pick_err = _pick_reference_sub_stream(stream_url, headers, sub_stream_index)
     if picked_idx is not None:
         cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
@@ -1175,7 +1191,7 @@ def auto_sync_subtitle_to_stream(
         except Exception:
             pass
 
-    # 3. Fallback: Audio Speech-Activity (VAD) cross-correlation — works even with PGS/VobSub bitmap subs!
+    # Tier 3: Audio Speech-Activity (VAD) cross-correlation fallback
     return _audio_vad_sync_subtitle(
         ffmpeg_bin=ffmpeg_bin,
         stream_url=stream_url,

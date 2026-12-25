@@ -1288,6 +1288,22 @@ function revoke(id) {{
                 )
                 return
 
+            if path == "/api/subs/prefetch":
+                if not self._require_auth_or_local():
+                    return
+                stream_url = str(payload.get("streamUrl") or "").strip()
+                headers = {str(k): str(v) for k, v in (payload.get("headers") or {}).items()}
+                if stream_url:
+                    def _warm():
+                        try:
+                            import mkv_sub_index
+                            mkv_sub_index.load_mkv_subtitle_index(stream_url, headers)
+                        except Exception:
+                            pass
+                    threading.Thread(target=_warm, daemon=True).start()
+                self._send_json(200, {"ok": True, "warming": bool(stream_url)})
+                return
+
             if path == "/api/subs/autosync":
                 if not self._require_auth_or_local():
                     return

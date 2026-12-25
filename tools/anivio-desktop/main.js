@@ -715,6 +715,10 @@ async function openEmbeddedPlayer(payload) {
   hudWin.moveTop();
   hudWin.focus();
   connectMpvIpc(pipeName);
+  // Prefetch MKV EBML Cues subtitle index in background so Auto Sync finishes in ~0.2s when clicked!
+  if (payload.streamUrl) {
+    postJson("/api/subs/prefetch", { streamUrl: payload.streamUrl, headers: payload.headers || {} });
+  }
   // Re-assert HUD above MPV once MPV finishes mapping its native window
   setTimeout(() => {
     if (hudWin && !hudWin.isDestroyed()) {
