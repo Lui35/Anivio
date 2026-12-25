@@ -224,7 +224,7 @@ class SharedStateStore:
             "anilistUser": None,
             "defaultPlayer": "web",
             "handoffTarget": "web",
-            "anime4kPreset": "BALANCED",
+            "anime4kPreset": "ULTRA",
             "anime4kResolution": "P2160",
             "anime4kEnabled": True,
             "preferredAudio": ["jpn", "ja", "eng"],

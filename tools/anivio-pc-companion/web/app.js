@@ -37,7 +37,7 @@
       anilistToken: "",
       anilistUser: null,
       handoffTarget: "web",
-      anime4kPreset: "BALANCED",
+      anime4kPreset: "ULTRA",
       anime4kResolution: "P2160",
       anime4kEnabled: true,
       preferredAudio: ["jpn", "ja", "eng"],
@@ -610,7 +610,13 @@
 
   // --- Skip Segment Fetchers: IntroDB + SkipDB + AniSkip ---
   function extractImdbId(meta, video) {
-    const candidates = [meta?.imdb_id, meta?.imdbId, meta?.id, video?.id];
+    const candidates = [
+      meta?.imdb_id,
+      meta?.imdbId,
+      meta?._mappings?.imdb_id,
+      meta?.id,
+      video?.id,
+    ];
     for (const c of candidates) {
       const m = String(c || "").match(/(tt\d{5,10})/);
       if (m) return m[1];
@@ -619,7 +625,9 @@
   }
 
   function extractMalId(meta) {
-    if (meta?.mal_id || meta?.malId) return String(meta.mal_id || meta.malId);
+    if (meta?.mal_id || meta?.malId || meta?._mappings?.mal_id) {
+      return String(meta.mal_id || meta.malId || meta._mappings.mal_id);
+    }
     const id = String(meta?.id || "");
     const m = id.match(/^mal:(\d+)/i);
     if (m) return m[1];
@@ -817,14 +825,44 @@
     } catch (e) { toast(`MPV error: ${e.message}`); }
   }
 
+  function normalizeSubLangName(raw) {
+    const s = String(raw || "").trim();
+    const low = s.toLowerCase();
+    const map = {
+      en: "English", eng: "English", english: "English",
+      ar: "Arabic", ara: "Arabic", arabic: "Arabic",
+      ja: "Japanese", jpn: "Japanese", japanese: "Japanese",
+      es: "Spanish", spa: "Spanish", spanish: "Spanish",
+      fr: "French", fre: "French", fra: "French", french: "French",
+      de: "German", ger: "German", deu: "German", german: "German",
+      pt: "Portuguese", por: "Portuguese", pob: "Portuguese (BR)",
+      it: "Italian", ita: "Italian",
+      ru: "Russian", rus: "Russian",
+      ko: "Korean", kor: "Korean",
+      zh: "Chinese", zho: "Chinese", chi: "Chinese",
+      tr: "Turkish", tur: "Turkish",
+      id: "Indonesian", ind: "Indonesian",
+    };
+    return map[low] || (s.length ? s : "Other");
+  }
+
   // --- External Add-on Subtitles Fetcher (OpenSubtitles, SubMaker, etc.) ---
   async function fetchAddonSubtitles(meta, video, epNum) {
     const type = meta?.type || "series";
-    const imdbId = extractImdbId(meta, video);
+    let imdbId = extractImdbId(meta, video);
+    if (!imdbId && meta?.id && !meta._mappings) {
+      const maps = await resolveAnimeMappings(meta.id).catch(() => ({}));
+      if (maps?.imdb_id) imdbId = maps.imdb_id;
+    }
     const season = Number(video?.season ?? 1);
     const ep = Number(epNum || 1);
     const candidates = [];
-    if (imdbId) candidates.push({ type: meta?.type === "movie" ? "movie" : "series", id: meta?.type === "movie" ? imdbId : `${imdbId}:${season}:${ep}` });
+    if (imdbId) {
+      candidates.push({ type: meta?.type === "movie" ? "movie" : "series", id: meta?.type === "movie" ? imdbId : `${imdbId}:${season}:${ep}` });
+      if (season !== 1 && meta?.type !== "movie") {
+        candidates.push({ type: "series", id: `${imdbId}:1:${ep}` });
+      }
+    }
     if (video?.id) candidates.push({ type, id: video.id });
     if (meta?.id?.startsWith("kitsu:")) {
       candidates.push({ type: "series", id: `${meta.id}:${ep}` });
@@ -844,7 +882,7 @@
           const tOk = !subRes.types.length || subRes.types.includes(c.type);
           const pOk = !subRes.idPrefixes.length || subRes.idPrefixes.some((p) => c.id.startsWith(p));
           return tOk && pOk;
-        });
+        }) || uniq[0];
         if (!match) return;
         const url = `${addonBase(addon.url)}/subtitles/${encodeURIComponent(match.type)}/${encodeURIComponent(match.id)}.json${addonQuery(addon.url)}`;
         try {
@@ -852,22 +890,27 @@
           for (const s of data?.subtitles || []) {
             if (!s?.url || seenUrls.has(s.url)) continue;
             seenUrls.add(s.url);
+            const addonName = addon.name || manifest.name || "Addon";
+            const rawLang = s.lang || "und";
+            const langLabel = normalizeSubLangName(rawLang);
             out.push({
               url: s.url,
-              lang: s.lang || "und",
-              addonName: addon.name || manifest.name || "Addon",
-              label: `${(s.lang || "Sub").toUpperCase()} · ${addon.name || manifest.name || "Addon"}`,
+              lang: rawLang,
+              langLabel,
+              addonName,
+              label: s.name || s.title || `${langLabel} · ${addonName}`,
             });
           }
         } catch {}
       })
     );
 
-    const pref = String(state.settings.preferredSubLang || "eng").toLowerCase();
+    const pref = normalizeSubLangName(state.settings.preferredSubLang || "eng").toLowerCase();
     out.sort((a, b) => {
-      const aMatch = String(a.lang).toLowerCase().startsWith(pref) ? 0 : 1;
-      const bMatch = String(b.lang).toLowerCase().startsWith(pref) ? 0 : 1;
-      return aMatch - bMatch;
+      const aMatch = a.langLabel.toLowerCase() === pref ? 0 : 1;
+      const bMatch = b.langLabel.toLowerCase() === pref ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return a.langLabel.localeCompare(b.langLabel);
     });
     return out;
   }
@@ -1473,7 +1516,7 @@
             const title = addon.name || m?.name || addon.url;
             return `
               <div class="addon-card">
-                <div class="addon-logo">${loaded && m.logo ? `<img src="${esc(m.logo)}" style="width:100%;height:100%;object-fit:cover;border-radius:16px" />` : "⊞"}</div>
+                <div class="addon-logo">${loaded && m.logo ? `<img src="${esc(m.logo)}" style="width:100%;height:100%;object-fit:cover;border-radius:16px" onerror="this.remove()" />` : "⊞"}</div>
                 <div class="addon-meta">
                   <div class="addon-title">${esc(title)}</div>
                   <div class="addon-sub">${esc(addon.url)}</div>

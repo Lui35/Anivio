@@ -3,27 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Anivio Player HUD</title>
+  <title>Anivio</title>
   <link rel="stylesheet" href="hud.css" />
 </head>
 <body>
   <div class="hud" id="hud">
-    <!-- Loading spinner -->
     <div class="spinner-wrap" id="bufferWrap">
       <div class="spinner"></div>
     </div>
 
-    <!-- Top Bar (mirrors PlayerControls.kt / PlayerToolbar) -->
+    <!-- Top Bar (Anime4K preset removed — managed in Settings, defaults to Ultra) -->
     <div class="chrome-top">
       <div class="top-meta">
         <div class="title" id="hudTitle">Anivio</div>
         <div class="sub" id="hudSub"></div>
       </div>
       <div class="top-actions">
-        <button class="icon-pill" id="a4kCycleBtn" title="Anime4K Preset">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
-          <span id="a4kLbl">BALANCED</span>
-        </button>
         <button class="icon-pill" id="speedBtn" title="Playback Speed">1×</button>
         <button class="icon-action" id="watchedBtn" title="Mark Watched">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -34,7 +29,7 @@
       </div>
     </div>
 
-    <!-- Center Transport Controls (mirrors mobile center controls) -->
+    <!-- Center Transport Controls -->
     <div class="center-controls" id="centerControls">
       <button class="center-btn" id="back10" title="Back 10s (←)">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><text x="12" y="15.5" font-size="7" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text></svg>
@@ -56,7 +51,7 @@
       <button class="next-btn hidden" id="nextFloatBtn">Next Episode →</button>
     </div>
 
-    <!-- Bottom Bar (mirrors PlayerControlActions.kt) -->
+    <!-- Bottom Bar -->
     <div class="chrome-bottom">
       <div class="timeline-wrap">
         <div class="track">
@@ -72,9 +67,15 @@
           <button class="icon-action" id="subsToggleBtn" title="Subtitles (C)">
             <img src="icons/ic_player_subtitles.svg" alt="Subtitles" />
           </button>
-          <button class="icon-action" id="audioToggleBtn" title="Audio Tracks">
-            <img src="icons/ic_player_audio_filled.svg" alt="Audio" />
-          </button>
+
+          <!-- Audio Dropdown Anchor (box rises directly above Audio button!) -->
+          <div class="audio-anchor">
+            <button class="icon-action" id="audioToggleBtn" title="Audio Tracks">
+              <img src="icons/ic_player_audio_filled.svg" alt="Audio" />
+            </button>
+            <div class="audio-dropdown hidden" id="audioDropdown"></div>
+          </div>
+
           <button class="icon-action hidden" id="nextBtn" title="Next Episode (N)">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
           </button>
@@ -97,7 +98,7 @@
       </div>
     </div>
 
-    <!-- Mobile-Replica Subtitle Modal (mirrors SubtitleModal.kt) -->
+    <!-- Language-First 2-Pane Subtitle Modal (mirrors SubtitleModal.kt) -->
     <div class="modal-backdrop hidden" id="subsBackdrop">
       <div class="mobile-sheet" id="subsSheet">
         <div class="sheet-tabs">
@@ -106,20 +107,20 @@
           <button class="sheet-close" id="subsCloseBtn">✕</button>
         </div>
 
-        <!-- Tab 1: Languages + Tracks (Built-in & Add-on) -->
-        <div class="sheet-content" id="subTabTracks">
-          <div class="lang-chips" id="subLangChips"></div>
-          <div class="tracks-scroll" id="subsList"></div>
-          <div class="sheet-footer">
-            <span class="sync-status" id="syncStatusTxt"></span>
+        <!-- Tab 1: Left = Languages, Right = Built-in & Add-on sources for selected language -->
+        <div class="sheet-content two-pane" id="subTabTracks">
+          <div class="lang-pane" id="subLangPane"></div>
+          <div class="tracks-pane">
+            <div class="tracks-scroll" id="subsList"></div>
+            <div class="sync-status" id="syncStatusTxt"></div>
           </div>
         </div>
 
-        <!-- Tab 2: Style, Delay & Auto Sync -->
-        <div class="sheet-content hidden" id="subTabStyle">
+        <!-- Tab 2: Full Subtitle Styling + Delay + FFmpeg Auto Sync -->
+        <div class="sheet-content scroll-y hidden" id="subTabStyle">
           <div class="style-card">
             <div class="style-row">
-              <span>Timing Delay</span>
+              <strong>Auto Sync &amp; Timing Delay</strong>
               <strong id="subDelayVal">0.0s</strong>
             </div>
             <div class="delay-strip">
@@ -129,35 +130,77 @@
               <button class="chip-btn" data-delay="0.1">+0.1s</button>
               <button class="chip-btn" data-delay="0.5">+0.5s</button>
             </div>
-          </div>
-          <div class="style-card">
-            <div class="style-row">
-              <span>Subtitle Size</span>
-              <strong id="subScaleVal">1.0×</strong>
-            </div>
-            <input type="range" class="vol wide" id="subScaleRange" min="0.6" max="1.8" step="0.05" value="1" />
-          </div>
-          <div class="style-card">
-            <div class="style-row">
-              <span>Auto Sync (FFmpeg)</span>
-              <span class="muted-sm">Aligns add-on sub to embedded track</span>
-            </div>
             <button class="autosync-btn" id="autoSyncBtn">⟳ Auto Sync Selected Subtitle</button>
             <div class="sync-status" id="syncStatusStyle"></div>
           </div>
-        </div>
-      </div>
-    </div>
 
-    <!-- Mobile-Replica Audio Modal (mirrors AudioTrackModal.kt) -->
-    <div class="modal-backdrop hidden" id="audioBackdrop">
-      <div class="mobile-sheet compact">
-        <div class="sheet-tabs">
-          <strong style="padding-left:6px;font-size:15px">Audio Track</strong>
-          <button class="sheet-close" id="audioCloseBtn">✕</button>
-        </div>
-        <div class="sheet-content">
-          <div class="tracks-scroll" id="audioList"></div>
+          <div class="style-card">
+            <div class="style-row">
+              <strong>Font &amp; Text</strong>
+              <button class="chip-btn" id="subStyleResetBtn">Reset Style</button>
+            </div>
+            <div class="style-grid">
+              <label class="ctrl-field">
+                <span>Font</span>
+                <select id="stFont">
+                  <option value="Inter">Inter</option>
+                  <option value="Segoe UI">Segoe UI</option>
+                  <option value="Arial">Arial</option>
+                  <option value="Trebuchet MS">Trebuchet MS</option>
+                  <option value="Roboto">Roboto</option>
+                  <option value="Verdana">Verdana</option>
+                  <option value="Tahoma">Tahoma</option>
+                  <option value="Georgia">Georgia</option>
+                </select>
+              </label>
+              <label class="ctrl-field">
+                <span>Text Color</span>
+                <input type="color" id="stColor" value="#ffffff" />
+              </label>
+            </div>
+            <label class="ctrl-field">
+              <span>Font Size: <b id="stFontSizeVal">52</b>px</span>
+              <input type="range" class="vol wide" id="stFontSize" min="28" max="90" step="2" value="52" />
+            </label>
+            <div class="style-row">
+              <span>Bold Text</span>
+              <label class="switch"><input type="checkbox" id="stBold" /><span class="slider"></span></label>
+            </div>
+          </div>
+
+          <div class="style-card">
+            <strong>Background &amp; Outline</strong>
+            <div class="style-row">
+              <span>Background Box</span>
+              <label class="switch"><input type="checkbox" id="stBgEnabled" /><span class="slider"></span></label>
+            </div>
+            <div class="style-grid">
+              <label class="ctrl-field">
+                <span>Box Color</span>
+                <input type="color" id="stBgColor" value="#000000" />
+              </label>
+              <label class="ctrl-field">
+                <span>Outline Color</span>
+                <input type="color" id="stOutlineColor" value="#000000" />
+              </label>
+            </div>
+            <label class="ctrl-field">
+              <span>Background Opacity: <b id="stBgOpacityVal">65%</b></span>
+              <input type="range" class="vol wide" id="stBgOpacity" min="0.1" max="1" step="0.05" value="0.65" />
+            </label>
+            <label class="ctrl-field">
+              <span>Outline Width: <b id="stOutlineWidthVal">2.5</b></span>
+              <input type="range" class="vol wide" id="stOutlineWidth" min="0" max="8" step="0.5" value="2.5" />
+            </label>
+            <label class="ctrl-field">
+              <span>Drop Shadow: <b id="stShadowVal">1.5</b></span>
+              <input type="range" class="vol wide" id="stShadow" min="0" max="6" step="0.5" value="1.5" />
+            </label>
+            <label class="ctrl-field">
+              <span>Bottom Offset: <b id="stMarginYVal">42</b>px</span>
+              <input type="range" class="vol wide" id="stMarginY" min="0" max="160" step="4" value="42" />
+            </label>
+          </div>
         </div>
       </div>
     </div>

@@ -52,6 +52,29 @@ function logLine(msg) {
   } catch {}
 }
 
+const DEFAULT_SUB_STYLE = {
+  font: "Inter",
+  fontSize: 52,
+  bold: false,
+  color: "#FFFFFF",
+  bgEnabled: false,
+  bgColor: "#000000",
+  bgOpacity: 0.65,
+  borderStyle: "outline-and-shadow", // outline-and-shadow | opaque-box | background-box
+  outlineColor: "#000000",
+  outlineWidth: 2.5,
+  shadowOffset: 1.5,
+  marginY: 42,
+};
+
+function hexToMpvColor(hex, alpha = 1.0) {
+  const clean = String(hex || "#FFFFFF").replace("#", "").padEnd(6, "F").slice(0, 6).toUpperCase();
+  const a = Math.max(0, Math.min(255, Math.round((1 - alpha) * 255))).toString(16).padStart(2, "0").toUpperCase();
+  // MPV uses #RRGGBB or #AARRGGBB (Wait: MPV sub-color uses #AARRGGBB where FF = opaque!)
+  const aOp = Math.max(0, Math.min(255, Math.round(alpha * 255))).toString(16).padStart(2, "0").toUpperCase();
+  return alpha >= 0.999 ? `#${clean}` : `#${aOp}${clean}`;
+}
+
 function loadDesktopPrefs() {
   try {
     if (fs.existsSync(DESKTOP_PREFS_PATH)) {
@@ -60,10 +83,11 @@ function loadDesktopPrefs() {
         volume: typeof p.volume === "number" ? Math.max(0, Math.min(130, p.volume)) : 100,
         muted: Boolean(p.muted),
         subScale: typeof p.subScale === "number" ? Math.max(0.5, Math.min(2.0, p.subScale)) : 1.0,
+        subStyle: { ...DEFAULT_SUB_STYLE, ...(p.subStyle || {}) },
       };
     }
   } catch {}
-  return { volume: 100, muted: false, subScale: 1.0 };
+  return { volume: 100, muted: false, subScale: 1.0, subStyle: { ...DEFAULT_SUB_STYLE } };
 }
 
 function saveDesktopPrefs(patch) {
@@ -311,6 +335,22 @@ async function mpvGetProp(name) {
   return resp && resp.error === "success" ? resp.data : undefined;
 }
 
+async function applySubStyleToMpv(style) {
+  const s = { ...DEFAULT_SUB_STYLE, ...(style || {}) };
+  await Promise.all([
+    mpvSend(["set_property", "sub-font", s.font || "sans-serif"]),
+    mpvSend(["set_property", "sub-font-size", Number(s.fontSize || 52)]),
+    mpvSend(["set_property", "sub-bold", s.bold ? "yes" : "no"]),
+    mpvSend(["set_property", "sub-color", hexToMpvColor(s.color, 1.0)]),
+    mpvSend(["set_property", "sub-back-color", s.bgEnabled ? hexToMpvColor(s.bgColor, Number(s.bgOpacity ?? 0.65)) : "#00000000"]),
+    mpvSend(["set_property", "sub-border-style", s.bgEnabled ? "opaque-box" : "outline-and-shadow"]),
+    mpvSend(["set_property", "sub-border-color", hexToMpvColor(s.outlineColor, 1.0)]),
+    mpvSend(["set_property", "sub-border-size", Number(s.outlineWidth ?? 2.5)]),
+    mpvSend(["set_property", "sub-shadow-offset", Number(s.shadowOffset ?? 1.5)]),
+    mpvSend(["set_property", "sub-margin-y", Number(s.marginY ?? 42)]),
+  ]);
+}
+
 function connectMpvIpc(pipeName) {
   let attempts = 0;
   const tryConnect = () => {
@@ -339,6 +379,7 @@ function connectMpvIpc(pipeName) {
       const b = getTargetBounds();
       mpvSend(["set_property", "geometry", `${b.width}x${b.height}+${b.x}+${b.y}`]);
       if (isPlayerFullscreen) mpvSend(["set_property", "fullscreen", "yes"]);
+      applySubStyleToMpv(desktopPrefs.subStyle);
       syncOverlayBounds();
       if (hudWin && !hudWin.isDestroyed()) {
         hudWin.setAlwaysOnTop(true, "screen-saver");
@@ -476,8 +517,9 @@ async function openEmbeddedPlayer(payload) {
   const bounds = getTargetBounds();
   const pipeName = `\\\\.\\pipe\\anivio-desktop-mpv-${crypto.randomBytes(4).toString("hex")}`;
   const mpvBin = findMpvBinary();
-  const preset = String(payload.preset || "BALANCED").toUpperCase();
+  const preset = String(payload.preset || "ULTRA").toUpperCase();
   const a4kOn = Boolean(payload.anime4kEnabled);
+  const st = desktopPrefs.subStyle || DEFAULT_SUB_STYLE;
 
   // Native borderless MPV window WITHOUT --ontop so transparent screen-saver HUD stays strictly above it!
   const args = [
@@ -492,7 +534,16 @@ async function openEmbeddedPlayer(payload) {
     "--autofit-larger=100%x100%",
     `--volume=${desktopPrefs.volume}`,
     `--mute=${desktopPrefs.muted ? "yes" : "no"}`,
-    `--sub-scale=${Number(payload.subScale || desktopPrefs.subScale || 1)}`,
+    `--sub-font=${st.font || "sans-serif"}`,
+    `--sub-font-size=${Number(st.fontSize || 52)}`,
+    `--sub-bold=${st.bold ? "yes" : "no"}`,
+    `--sub-color=${hexToMpvColor(st.color, 1.0)}`,
+    `--sub-back-color=${st.bgEnabled ? hexToMpvColor(st.bgColor, Number(st.bgOpacity ?? 0.65)) : "#00000000"}`,
+    `--sub-border-style=${st.bgEnabled ? "opaque-box" : "outline-and-shadow"}`,
+    `--sub-border-color=${hexToMpvColor(st.outlineColor, 1.0)}`,
+    `--sub-border-size=${Number(st.outlineWidth ?? 2.5)}`,
+    `--sub-shadow-offset=${Number(st.shadowOffset ?? 1.5)}`,
+    `--sub-margin-y=${Number(st.marginY ?? 42)}`,
     `--input-ipc-server=${pipeName}`,
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
@@ -547,14 +598,13 @@ async function openEmbeddedPlayer(payload) {
     if (mpv.proc) closeEmbeddedPlayer(true);
   });
 
-  // Transparent frameless HUD overlay docked directly above the borderless MPV window
+  // Pure frameless transparent HUD overlay (NO titleBarStyle so zero "Anivio Player HUD" bar on Windows!)
   hudWin = new BrowserWindow({
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
     frame: false,
-    titleBarStyle: "hidden",
     fullscreenable: false,
     transparent: true,
     alwaysOnTop: true,
@@ -588,7 +638,7 @@ async function openEmbeddedPlayer(payload) {
     playbackSpeed: Number(payload.playbackSpeed || 1),
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
-    subScale: Number(payload.subScale || desktopPrefs.subScale || 1),
+    subStyle: desktopPrefs.subStyle || DEFAULT_SUB_STYLE,
     externalSubs: payload.externalSubs || [],
     autoSyncSubs: Boolean(payload.autoSyncSubs),
     skipIntervals: payload.skipIntervals || [],
@@ -786,6 +836,18 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       mpv.state.subDelay = val;
       await mpvSend(["set_property", "sub-delay", val]);
       break;
+    }
+    case "setSubStyle": {
+      const next = { ...DEFAULT_SUB_STYLE, ...(desktopPrefs.subStyle || {}), ...(args.style || {}) };
+      desktopPrefs = saveDesktopPrefs({ subStyle: next });
+      await applySubStyleToMpv(next);
+      return { ok: true, style: next };
+    }
+    case "resetSubStyle": {
+      const next = { ...DEFAULT_SUB_STYLE };
+      desktopPrefs = saveDesktopPrefs({ subStyle: next });
+      await applySubStyleToMpv(next);
+      return { ok: true, style: next };
     }
     case "setSubScale": {
       const sc = Math.max(0.5, Math.min(2.0, Number(args.scale || 1)));
