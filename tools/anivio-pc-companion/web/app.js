@@ -524,23 +524,62 @@
     return state.progressItems.find((p) => p.mediaKey === mediaKeyFor(parentId, ep));
   }
 
-  // --- Real Anime Filler Classification (mirrors AnimeFillerRepository.kt) ---
+  // --- Anime ID Mapping + Real Filler Classification (mirrors AnimeFillerRepository.kt) ---
+  const mappingCache = new Map();
   const fillerCache = new Map();
 
-  async function fetchFillerMap(parentId) {
+  async function resolveAnimeMappings(parentId) {
+    if (!parentId) return {};
+    if (mappingCache.has(parentId)) return mappingCache.get(parentId);
+    const provider = String(parentId).split(":")[0].toLowerCase();
+    const rawId = String(parentId).split(":")[1];
+    if (!["mal", "kitsu", "anilist", "anidb"].includes(provider) || !rawId) return {};
+    const out = {};
+    if (provider === "mal") out.mal_id = Number(rawId);
+    if (provider === "anilist") out.anilist_id = Number(rawId);
+    if (provider === "kitsu") out.kitsu_id = Number(rawId);
+    try {
+      const mapping = await proxyJson(`https://api.ani.zip/mappings?${provider}_id=${encodeURIComponent(rawId)}`);
+      Object.assign(out, mapping?.mappings || {});
+    } catch {}
+    mappingCache.set(parentId, out);
+    return out;
+  }
+
+  function findAniListEntry(meta) {
+    const alId = Number(meta?.anilistId || meta?._mappings?.anilist_id || 0);
+    const malId = Number(meta?.malId || meta?._mappings?.mal_id || 0);
+    return state.libraryEntries.find((e) => {
+      if (alId && Number(e?.media?.id) === alId) return true;
+      if (malId && Number(e?.media?.idMal) === malId) return true;
+      return false;
+    }) || null;
+  }
+
+  function findProgressForMeta(meta, epNum) {
+    const ids = [
+      meta?.id,
+      meta?.anilistId ? `anilist:${meta.anilistId}` : null,
+      meta?._mappings?.anilist_id ? `anilist:${meta._mappings.anilist_id}` : null,
+      meta?._mappings?.mal_id ? `mal:${meta._mappings.mal_id}` : null,
+      meta?._mappings?.kitsu_id ? `kitsu:${meta._mappings.kitsu_id}` : null,
+    ].filter(Boolean);
+    for (const id of ids) {
+      const p = findProgress(id, epNum);
+      if (p) return p;
+    }
+    return null;
+  }
+
+  async function fetchFillerMap(parentId, preloadedMappings = null) {
     if (!parentId) return {};
     if (fillerCache.has(parentId)) return fillerCache.get(parentId);
     const provider = String(parentId).split(":")[0].toLowerCase();
     const rawId = String(parentId).split(":")[1];
     if (!["mal", "kitsu", "anilist", "anidb"].includes(provider) || !rawId) return {};
 
-    let malId = provider === "mal" ? Number(rawId) : null;
-    if (!malId) {
-      try {
-        const mapping = await proxyJson(`https://api.ani.zip/mappings?${provider}_id=${encodeURIComponent(rawId)}`);
-        malId = mapping?.mappings?.mal_id || null;
-      } catch {}
-    }
+    const maps = preloadedMappings || await resolveAnimeMappings(parentId);
+    const malId = provider === "mal" ? Number(rawId) : Number(maps?.mal_id || 0);
     if (!malId) return {};
 
     const result = {};
@@ -1574,17 +1613,20 @@
     let meta = { ...preview, videos: [] };
     renderDetailsShell(meta, preferredEp, true);
 
-    const fetched = await fetchMetaDetails(preview);
-    const fillerMap = await fetchFillerMap(preview.id);
+    const [fetched, mappings] = await Promise.all([
+      fetchMetaDetails(preview),
+      resolveAnimeMappings(preview.id),
+    ]);
+    const fillerMap = await fetchFillerMap(preview.id, mappings);
+    const resolvedAniListId = preview.anilistId || mappings?.anilist_id || null;
+    const resolvedMalId = preview.malId || mappings?.mal_id || null;
     if (fetched) {
-      meta = { ...preview, ...fetched, videos: fetched.videos || [], _fillerMap: fillerMap };
-      state.activeMeta = meta;
-      renderDetailsShell(meta, preferredEp, false);
+      meta = { ...preview, ...fetched, anilistId: resolvedAniListId, malId: resolvedMalId, _mappings: mappings, videos: fetched.videos || [], _fillerMap: fillerMap };
     } else {
-      meta = { ...meta, _fillerMap: fillerMap };
-      state.activeMeta = meta;
-      renderDetailsShell(meta, preferredEp, false);
+      meta = { ...meta, anilistId: resolvedAniListId, malId: resolvedMalId, _mappings: mappings, _fillerMap: fillerMap };
     }
+    state.activeMeta = meta;
+    renderDetailsShell(meta, preferredEp, false);
   }
 
   function renderDetailsShell(meta, preferredEp, loading) {
@@ -1596,6 +1638,10 @@
     const seasonVideos = seasons.length ? videos.filter((v) => (v.season ?? 1) === state.activeSeason) : videos;
     const isList = state.settings.episodeCardStyle === "list";
     const fillerMap = meta._fillerMap || {};
+    const aniListEntry = findAniListEntry(meta);
+    const alProgress = Number(aniListEntry?.progress || 0);
+    const alCompleted = aniListEntry?.status === "COMPLETED";
+    const nextSuggestedEp = preferredEp || (aniListEntry && !alCompleted ? alProgress + 1 : null);
 
     overlay.innerHTML = `
       <button class="circle-btn detail-back" id="detailCloseBtn" aria-label="Back">←</button>
@@ -1606,10 +1652,11 @@
           ${meta.logo ? `<img class="detail-logo" src="${esc(meta.logo)}" alt="${esc(meta.name)}" />` : `<h1 class="detail-title">${esc(meta.name)}</h1>`}
           <div class="hero-meta-line" style="justify-content:flex-start">
             ${imdbBadgeHtml(meta.imdbRating)}
+            ${aniListEntry ? `<span class="badge ok">${alCompleted ? "Completed" : esc(aniListEntry.status)} · Ep ${alProgress}${aniListEntry.media?.episodes ? "/" + aniListEntry.media.episodes : ""}</span>` : ""}
             ${[meta.releaseInfo, meta.runtime, ...(meta.genres || []).slice(0, 4)].filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join('<span class="hero-meta-dot">•</span>')}
           </div>
           <div class="hero-actions">
-            <button class="btn-primary" id="detailPlayBtn">▶ ${preferredEp ? `Play Ep ${preferredEp}` : "Play"}</button>
+            <button class="btn-primary" id="detailPlayBtn">▶ ${nextSuggestedEp ? `Play Ep ${nextSuggestedEp}` : "Play"}</button>
           </div>
         </div>
       </div>
@@ -1628,24 +1675,25 @@
           seasonVideos.length ? `
             <div class="episode-grid ${isList ? "ep-list" : ""}">
               ${seasonVideos.map((v, idx) => {
-                const epNum = v.episode ?? v.number ?? (idx + 1);
-                const prog = findProgress(meta.id, epNum);
+                const epNum = Number(v.episode ?? v.number ?? (idx + 1));
+                const prog = findProgressForMeta(meta, epNum);
+                const isWatched = Boolean(prog?.completed || alCompleted || (aniListEntry && epNum <= alProgress));
                 const air = v.released ? new Date(v.released).toLocaleDateString() : "";
                 const cls = fillerMap[epNum] || ((v.filler !== undefined || v.recap !== undefined) ? { filler: Boolean(v.filler), recap: Boolean(v.recap) } : null);
-                const shouldBlur = Boolean(state.settings.blurUnwatched && !prog?.completed);
+                const shouldBlur = Boolean(state.settings.blurUnwatched && !isWatched);
                 return `
                   <div class="ep-card ${isList ? "ep-list-item" : ""}" data-ep-idx="${idx}">
                     <div class="ep-thumb-wrap">
                       <img class="${shouldBlur ? "blurred" : ""}" src="${esc(v.thumbnail || bg)}" loading="lazy" alt="" />
                       <span class="ep-num-badge">EP ${esc(epNum)}</span>
-                      ${prog?.completed ? `<span class="ep-watched-badge">✓</span>` : ""}
+                      ${isWatched ? `<span class="ep-watched-badge">✓</span>` : ""}
                     </div>
                     <div class="ep-info">
                       <div class="row-flex" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
                         <div class="ep-name">${esc(v.title || v.name || `Episode ${epNum}`)}</div>
                         ${fillerBadgeHtml(cls)}
                       </div>
-                      ${air ? `<div class="ep-air">${esc(air)}${prog && !prog.completed ? ` · Resume ${fmtTime(prog.positionMs)}` : ""}</div>` : ""}
+                      ${air ? `<div class="ep-air">${esc(air)}${!isWatched && prog && prog.positionMs > 0 ? ` · Resume ${fmtTime(prog.positionMs)}` : ""}</div>` : ""}
                       ${v.overview ? `<div class="ep-overview">${esc(stripHtml(v.overview))}</div>` : ""}
                     </div>
                   </div>
@@ -1659,7 +1707,7 @@
 
     $("#detailCloseBtn").onclick = () => overlay.classList.add("hidden");
     $("#detailPlayBtn").onclick = () => {
-      const targetEp = preferredEp || 1;
+      const targetEp = nextSuggestedEp || 1;
       const vid = seasonVideos.find((v) => (v.episode ?? v.number) === targetEp) || seasonVideos[0] || { id: meta.id };
       openStreamsForEpisode(meta, vid, vid.episode ?? vid.number ?? targetEp);
     };
@@ -2137,6 +2185,10 @@
       state.status = await api("/api/status");
       $("#pcStatusText").textContent = state.status.hostname || "PC";
     } catch {}
+
+    if (state.settings.anilistToken && !state.settings.anilistUser?.id) {
+      try { await verifyAniListToken(state.settings.anilistToken); } catch {}
+    }
 
     await Promise.all([
       api("/api/progress").then((d) => { state.progressItems = d.items || []; }).catch(() => {}),

@@ -943,16 +943,10 @@ body[data-card-depth="true"] .ep-card {
   min-width: 0;
 }
 
-/* Blur Unwatched Episode Thumbnails */
+/* Blur Unwatched Episode Thumbnails (stays blurred on hover until watched) */
 .ep-thumb-wrap img.blurred {
-  filter: blur(14px) brightness(0.75);
-  transform: scale(1.08);
-  transition: filter 0.25s ease, transform 0.25s ease;
-}
-
-.ep-card:hover .ep-thumb-wrap img.blurred {
-  filter: blur(0px) brightness(1);
-  transform: scale(1);
+  filter: blur(16px) brightness(0.68);
+  transform: scale(1.1);
 }
 
 /* Anime Filler & Canon Badges (exact 3 mobile styles) */
