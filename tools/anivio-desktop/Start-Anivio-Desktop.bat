@@ -1,8 +1,12 @@
 @echo off
 title Anivio Desktop
 cd /d "%~dp0"
-if not exist "node_modules\electron" (
-    echo Installing Electron (first launch only)...
-    call npm install
+if exist "node_modules\electron\dist\electron.exe" goto launch
+echo Installing Electron for first launch...
+call npm install
+if errorlevel 1 (
+    pause
+    exit /b 1
 )
-start "" "node_modules\.bin\electron.cmd" .
+:launch
+start "" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0"
