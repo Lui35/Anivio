@@ -56,11 +56,15 @@ const DEFAULT_SUB_STYLE = {
   font: "Inter",
   fontSize: 52,
   bold: false,
+  italic: false,
+  letterSpacing: 0,
+  alignY: "bottom", // bottom | center | top
   color: "#FFFFFF",
   bgEnabled: false,
   bgColor: "#000000",
   bgOpacity: 0.65,
-  borderStyle: "outline-and-shadow", // outline-and-shadow | opaque-box | background-box
+  boxPadding: 8,
+  borderStyle: "outline-and-shadow",
   outlineColor: "#000000",
   outlineWidth: 2.5,
   shadowOffset: 1.5,
@@ -127,8 +131,6 @@ let mpv = {
     position: 0,
     duration: 0,
     paused: false,
-    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
-    preferredSubLang: payload.preferredSubLang || "eng",
     volume: desktopPrefs.volume,
     muted: desktopPrefs.muted,
     speed: 1,
@@ -343,15 +345,20 @@ async function mpvGetProp(name) {
 
 async function applySubStyleToMpv(style) {
   const s = { ...DEFAULT_SUB_STYLE, ...(style || {}) };
+  const borderSize = s.bgEnabled ? Number(s.boxPadding ?? 8) : Number(s.outlineWidth ?? 2.5);
+  const alignY = ["top", "center", "bottom"].includes(s.alignY) ? s.alignY : "bottom";
   await Promise.all([
     mpvSend(["set_property", "sub-font", s.font || "sans-serif"]),
     mpvSend(["set_property", "sub-font-size", Number(s.fontSize || 52)]),
     mpvSend(["set_property", "sub-bold", s.bold ? "yes" : "no"]),
+    mpvSend(["set_property", "sub-italic", s.italic ? "yes" : "no"]),
+    mpvSend(["set_property", "sub-spacing", Number(s.letterSpacing ?? 0)]),
+    mpvSend(["set_property", "sub-align-y", alignY]),
     mpvSend(["set_property", "sub-color", hexToMpvColor(s.color, 1.0)]),
     mpvSend(["set_property", "sub-back-color", s.bgEnabled ? hexToMpvColor(s.bgColor, Number(s.bgOpacity ?? 0.65)) : "#00000000"]),
     mpvSend(["set_property", "sub-border-style", s.bgEnabled ? "opaque-box" : "outline-and-shadow"]),
-    mpvSend(["set_property", "sub-border-color", hexToMpvColor(s.outlineColor, 1.0)]),
-    mpvSend(["set_property", "sub-border-size", Number(s.outlineWidth ?? 2.5)]),
+    mpvSend(["set_property", "sub-border-color", hexToMpvColor(s.bgEnabled ? s.bgColor : s.outlineColor, s.bgEnabled ? Number(s.bgOpacity ?? 0.65) : 1.0)]),
+    mpvSend(["set_property", "sub-border-size", borderSize]),
     mpvSend(["set_property", "sub-shadow-offset", Number(s.shadowOffset ?? 1.5)]),
     mpvSend(["set_property", "sub-margin-y", Number(s.marginY ?? 42)]),
   ]);
@@ -697,7 +704,12 @@ async function closeEmbeddedPlayer(notifyMain = true) {
     mpv.proc = null;
   }
   if (hudWin && !hudWin.isDestroyed()) { hudWin.close(); hudWin = null; }
+  const wasFs = isPlayerFullscreen || (mainWin && !mainWin.isDestroyed() && mainWin.isFullScreen());
   isPlayerFullscreen = false;
+  if (notifyMain && wasFs && mainWin && !mainWin.isDestroyed()) {
+    // Always exit fullscreen cleanly when leaving an episode so the user is never stuck!
+    mainWin.setFullScreen(false);
+  }
   const lastMeta = mpv.meta;
   mpv.meta = null;
   mpv.lastSyncedPos = -1;
@@ -743,11 +755,14 @@ async function openEmbeddedPlayer(payload) {
     `--sub-font=${st.font || "sans-serif"}`,
     `--sub-font-size=${Number(st.fontSize || 52)}`,
     `--sub-bold=${st.bold ? "yes" : "no"}`,
+    `--sub-italic=${st.italic ? "yes" : "no"}`,
+    `--sub-spacing=${Number(st.letterSpacing ?? 0)}`,
+    `--sub-align-y=${["top", "center", "bottom"].includes(st.alignY) ? st.alignY : "bottom"}`,
     `--sub-color=${hexToMpvColor(st.color, 1.0)}`,
     `--sub-back-color=${st.bgEnabled ? hexToMpvColor(st.bgColor, Number(st.bgOpacity ?? 0.65)) : "#00000000"}`,
     `--sub-border-style=${st.bgEnabled ? "opaque-box" : "outline-and-shadow"}`,
-    `--sub-border-color=${hexToMpvColor(st.outlineColor, 1.0)}`,
-    `--sub-border-size=${Number(st.outlineWidth ?? 2.5)}`,
+    `--sub-border-color=${hexToMpvColor(st.bgEnabled ? st.bgColor : st.outlineColor, st.bgEnabled ? Number(st.bgOpacity ?? 0.65) : 1.0)}`,
+    `--sub-border-size=${st.bgEnabled ? Number(st.boxPadding ?? 8) : Number(st.outlineWidth ?? 2.5)}`,
     `--sub-shadow-offset=${Number(st.shadowOffset ?? 1.5)}`,
     `--sub-margin-y=${Number(st.marginY ?? 42)}`,
     `--input-ipc-server=${pipeName}`,
@@ -926,6 +941,9 @@ function createMainWindow() {
       } else {
         mainWin.setFullScreen(!mainWin.isFullScreen());
       }
+    } else if (input.type === "keyDown" && input.key === "Escape" && (!hudWin || hudWin.isDestroyed()) && mainWin.isFullScreen()) {
+      event.preventDefault();
+      mainWin.setFullScreen(false);
     }
   });
 

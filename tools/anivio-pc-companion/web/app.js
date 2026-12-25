@@ -576,18 +576,30 @@
   }
 
   function findProgressForMeta(meta, epNum) {
-    const ids = [
+    const targetEp = Number(epNum);
+    const idSet = new Set([
       meta?.id,
       meta?.anilistId ? `anilist:${meta.anilistId}` : null,
       meta?._mappings?.anilist_id ? `anilist:${meta._mappings.anilist_id}` : null,
       meta?._mappings?.mal_id ? `mal:${meta._mappings.mal_id}` : null,
       meta?._mappings?.kitsu_id ? `kitsu:${meta._mappings.kitsu_id}` : null,
-    ].filter(Boolean);
-    for (const id of ids) {
-      const p = findProgress(id, epNum);
-      if (p) return p;
+    ].filter(Boolean));
+    const alId = Number(meta?.anilistId || meta?._mappings?.anilist_id || 0);
+    const normTitle = String(meta?.name || "").trim().toLowerCase();
+
+    let best = null;
+    for (const p of state.progressItems || []) {
+      const pEp = Number(p.episode || 0);
+      if (pEp && pEp !== targetEp) continue;
+      const keyMatch = [...idSet].some((id) => p.mediaKey === mediaKeyFor(id, targetEp));
+      const parentMatch = p.parentMetaId && idSet.has(p.parentMetaId) && pEp === targetEp;
+      const alMatch = alId > 0 && Number(p.anilistId || 0) === alId && pEp === targetEp;
+      const titleMatch = normTitle && p.title && String(p.title).trim().toLowerCase() === normTitle && pEp === targetEp;
+      if (keyMatch || parentMatch || alMatch || titleMatch) {
+        if (!best || (p.updatedAtMs || 0) > (best.updatedAtMs || 0)) best = p;
+      }
     }
-    return null;
+    return best;
   }
 
   async function fetchFillerMap(parentId, preloadedMappings = null) {
@@ -1872,15 +1884,46 @@
     font: "Inter",
     fontSize: 52,
     bold: false,
+    italic: false,
+    letterSpacing: 0,
+    alignY: "bottom",
     color: "#FFFFFF",
     bgEnabled: false,
     bgColor: "#000000",
     bgOpacity: 0.65,
+    boxPadding: 8,
     outlineColor: "#000000",
     outlineWidth: 2.5,
     shadowOffset: 1.5,
     marginY: 42,
   };
+
+  const SUB_STYLE_PRESETS = [
+    {
+      id: "classic", label: "Classic",
+      style: { font: "Inter", fontSize: 52, bold: false, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 2.5, shadowOffset: 1.5, marginY: 42 },
+    },
+    {
+      id: "netflix", label: "Netflix",
+      style: { font: "Segoe UI", fontSize: 54, bold: true, italic: false, letterSpacing: 0.5, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 1.5, shadowOffset: 3.0, marginY: 54 },
+    },
+    {
+      id: "yellow_anime", label: "Yellow Anime",
+      style: { font: "Trebuchet MS", fontSize: 54, bold: true, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFE26A", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 3.5, shadowOffset: 2.0, marginY: 44 },
+    },
+    {
+      id: "cinema_box", label: "Cinema Box",
+      style: { font: "Inter", fontSize: 50, bold: false, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: true, bgColor: "#0A0A0E", bgOpacity: 0.72, boxPadding: 9, outlineColor: "#000000", outlineWidth: 0, shadowOffset: 0, marginY: 46 },
+    },
+    {
+      id: "arabic_clean", label: "Arabic Clean", lang: "ara",
+      style: { font: "Cairo", fontSize: 56, bold: true, italic: false, letterSpacing: 0, alignY: "bottom", color: "#FFFFFF", bgEnabled: false, bgColor: "#000000", bgOpacity: 0.65, boxPadding: 8, outlineColor: "#000000", outlineWidth: 3.0, shadowOffset: 2.0, marginY: 48 },
+    },
+    {
+      id: "high_contrast", label: "High Contrast",
+      style: { font: "Arial", fontSize: 54, bold: true, italic: false, letterSpacing: 0.5, alignY: "bottom", color: "#FFF176", bgEnabled: true, bgColor: "#000000", bgOpacity: 0.88, boxPadding: 10, outlineColor: "#000000", outlineWidth: 0, shadowOffset: 0, marginY: 46 },
+    },
+  ];
 
   let subPreviewLang = "ara";
 
@@ -1894,28 +1937,35 @@
 
   function applySubPreviewStyles(st) {
     const el = $("#subPreviewText");
-    if (!el) return;
+    const stage = $("#subPreviewStage");
+    if (!el || !stage) return;
     const s = { ...DEFAULT_SUB_STYLE, ...(st || {}) };
     const isAr = subPreviewLang === "ara";
     el.dir = isAr ? "rtl" : "ltr";
     el.textContent = isAr
       ? "مرحباً بكم في نادي الثور الأسود!\nلن تتوقف معركتنا اليوم."
       : "Welcome to the Black Bulls!\nOur battle doesn't end today.";
-    // Scale MPV fontSize (52 at 720p ref) neatly to the preview stage
-    const stageW = el.parentElement?.clientWidth || 680;
+    const stageW = stage.clientWidth || 680;
     const scaledPx = Math.max(12, Math.round((Number(s.fontSize || 52) / 1280) * stageW * 1.15));
     const outlineW = Number(s.outlineWidth ?? 2.5) * 0.65;
     const shadow = Number(s.shadowOffset ?? 1.5) * 0.9;
+    const mPx = Math.round(Number(s.marginY ?? 42) * (stageW / 1280) * 0.9);
+    const alignY = ["top", "center", "bottom"].includes(s.alignY) ? s.alignY : "bottom";
+    stage.style.alignItems = alignY === "top" ? "flex-start" : (alignY === "center" ? "center" : "flex-end");
+    el.style.marginTop = alignY === "top" ? `${mPx}px` : "0";
+    el.style.marginBottom = alignY === "bottom" ? `${mPx}px` : "0";
     el.style.fontFamily = `"${s.font || "Inter"}", "Segoe UI", Arial, sans-serif`;
     el.style.fontSize = `${scaledPx}px`;
     el.style.fontWeight = s.bold ? "700" : "500";
+    el.style.fontStyle = s.italic ? "italic" : "normal";
+    el.style.letterSpacing = `${Number(s.letterSpacing ?? 0)}px`;
     el.style.color = s.color || "#FFFFFF";
-    el.style.marginBottom = `${Math.round(Number(s.marginY ?? 42) * (stageW / 1280) * 0.9)}px`;
+    const pad = Number(s.boxPadding ?? 8);
     el.style.background = s.bgEnabled ? hexToRgba(s.bgColor || "#000000", Number(s.bgOpacity ?? 0.65)) : "transparent";
-    el.style.padding = s.bgEnabled ? "5px 14px" : "2px 8px";
+    el.style.padding = s.bgEnabled ? `${Math.max(3, Math.round(pad * 0.55))}px ${Math.max(8, Math.round(pad * 1.35))}px` : "2px 8px";
     const oc = s.outlineColor || "#000000";
     const shadows = [];
-    if (outlineW > 0.05) {
+    if (!s.bgEnabled && outlineW > 0.05) {
       const o = outlineW.toFixed(1);
       shadows.push(`-${o}px -${o}px 0 ${oc}`, `${o}px -${o}px 0 ${oc}`, `-${o}px ${o}px 0 ${oc}`, `${o}px ${o}px 0 ${oc}`);
     }
@@ -1953,6 +2003,10 @@
             </div>
             <div class="sub-preview-text" id="subPreviewText"></div>
           </div>
+          <div class="preview-label" style="margin-top:4px">One-Click Presets</div>
+          <div class="chip-row">
+            ${SUB_STYLE_PRESETS.map((p) => `<button type="button" class="chip" data-sub-preset="${p.id}">${esc(p.label)}</button>`).join("")}
+          </div>
         </div>
 
         <div class="nuvio-group">
@@ -1980,16 +2034,24 @@
             <div class="row-flex" style="justify-content:space-between"><span>Font Size</span><strong id="setStFontSizeVal">${st.fontSize}px</strong></div>
             <div class="range-row"><input type="range" id="setStFontSize" min="24" max="90" step="2" value="${st.fontSize}" /></div>
           </div>
+          <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Letter Spacing</span><strong id="setStSpaceVal">${Number(st.letterSpacing ?? 0)}</strong></div>
+            <div class="range-row"><input type="range" id="setStSpacing" min="-2" max="8" step="0.5" value="${Number(st.letterSpacing ?? 0)}" /></div>
+          </div>
           <div class="nuvio-row" style="padding:4px 0 0;border:0">
             <div><strong>Bold Text</strong><div class="muted small">Heavier weight for easier readability</div></div>
             <label class="switch"><input type="checkbox" id="setStBold" ${st.bold ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row" style="padding:4px 0 0;border:0">
+            <div><strong>Italic Text</strong><div class="muted small">Slanted subtitle text style</div></div>
+            <label class="switch"><input type="checkbox" id="setStItalic" ${st.italic ? "checked" : ""} /><span class="slider"></span></label>
           </div>
         </div>
 
         <div class="nuvio-card">
           <strong>Background, Outline &amp; Position</strong>
           <div class="nuvio-row" style="padding:0 0 6px;border:0">
-            <div><strong>Background Box</strong><div class="muted small">Solid translucent box behind subtitle lines</div></div>
+            <div><strong>Background Box</strong><div class="muted small">Translucent box behind subtitle lines</div></div>
             <label class="switch"><input type="checkbox" id="setStBgEnabled" ${st.bgEnabled ? "checked" : ""} /><span class="slider"></span></label>
           </div>
           <div class="style-grid-2">
@@ -2007,6 +2069,10 @@
             <div class="range-row"><input type="range" id="setStBgOpacity" min="0.1" max="1" step="0.05" value="${st.bgOpacity ?? 0.65}" /></div>
           </div>
           <div class="ctrl-col">
+            <div class="row-flex" style="justify-content:space-between"><span>Box Padding</span><strong id="setStBoxPadVal">${Number(st.boxPadding ?? 8)}px</strong></div>
+            <div class="range-row"><input type="range" id="setStBoxPad" min="2" max="18" step="1" value="${Number(st.boxPadding ?? 8)}" /></div>
+          </div>
+          <div class="ctrl-col">
             <div class="row-flex" style="justify-content:space-between"><span>Outline Width</span><strong id="setStOutWVal">${st.outlineWidth ?? 2.5}</strong></div>
             <div class="range-row"><input type="range" id="setStOutlineWidth" min="0" max="8" step="0.5" value="${st.outlineWidth ?? 2.5}" /></div>
           </div>
@@ -2014,8 +2080,14 @@
             <div class="row-flex" style="justify-content:space-between"><span>Drop Shadow</span><strong id="setStShadowVal">${st.shadowOffset ?? 1.5}</strong></div>
             <div class="range-row"><input type="range" id="setStShadow" min="0" max="6" step="0.5" value="${st.shadowOffset ?? 1.5}" /></div>
           </div>
+          <div class="nuvio-row" style="padding:4px 0 0;border:0">
+            <div><strong>Vertical Position</strong><div class="muted small">Where subtitles sit on screen</div></div>
+            <div class="chip-row">
+              ${[["bottom", "Bottom"], ["center", "Center"], ["top", "Top"]].map(([val, lbl]) => `<button type="button" class="chip ${(st.alignY || "bottom") === val ? "active" : ""}" data-sub-align="${val}">${lbl}</button>`).join("")}
+            </div>
+          </div>
           <div class="ctrl-col">
-            <div class="row-flex" style="justify-content:space-between"><span>Bottom Offset</span><strong id="setStMarginYVal">${st.marginY ?? 42}px</strong></div>
+            <div class="row-flex" style="justify-content:space-between"><span>Edge Margin</span><strong id="setStMarginYVal">${st.marginY ?? 42}px</strong></div>
             <div class="range-row"><input type="range" id="setStMarginY" min="0" max="160" step="4" value="${st.marginY ?? 42}" /></div>
           </div>
         </div>
@@ -2252,8 +2324,8 @@
                   ? (prog.durationMs - prog.positionMs)
                   : 0;
                 const resumeLabel = (!isWatched && prog && prog.positionMs > 0)
-                  ? (remainingMs > 60000
-                      ? `${Math.ceil(remainingMs / 60000)}m left · ${fmtTime(prog.positionMs)}`
+                  ? (prog.durationMs > prog.positionMs
+                      ? `${fmtTime(prog.positionMs)} / ${fmtTime(prog.durationMs)} · ${Math.ceil(remainingMs / 60000)}m left`
                       : `Resume ${fmtTime(prog.positionMs)}`)
                   : "";
                 return `
@@ -2589,7 +2661,23 @@
       });
       bindInstant("#setStFont", () => patchSubStyle({ font: $("#setStFont").value }));
       bindInstant("#setStBold", () => patchSubStyle({ bold: $("#setStBold").checked }));
+      bindInstant("#setStItalic", () => patchSubStyle({ italic: $("#setStItalic").checked }));
       bindInstant("#setStBgEnabled", () => patchSubStyle({ bgEnabled: $("#setStBgEnabled").checked }));
+      viewport.querySelectorAll("[data-sub-preset]").forEach((b) => {
+        b.onclick = async () => {
+          const preset = SUB_STYLE_PRESETS.find((p) => p.id === b.dataset.subPreset);
+          if (!preset) return;
+          if (preset.lang) subPreviewLang = preset.lang;
+          await saveVideoPatch({ subStyle: { ...preset.style } }, `Applied "${preset.label}" subtitle preset!`);
+          render();
+        };
+      });
+      viewport.querySelectorAll("[data-sub-align]").forEach((b) => {
+        b.onclick = () => {
+          viewport.querySelectorAll("[data-sub-align]").forEach((x) => x.classList.toggle("active", x === b));
+          patchSubStyle({ alignY: b.dataset.subAlign });
+        };
+      });
       const onIn = (sel, fn) => { const el = $(sel); if (el) el.oninput = fn; };
       onIn("#setStColor", () => patchSubStyle({ color: $("#setStColor").value }));
       onIn("#setStBgColor", () => patchSubStyle({ bgColor: $("#setStBgColor").value }));
@@ -2599,10 +2687,20 @@
         $("#setStFontSizeVal").textContent = `${v}px`;
         patchSubStyle({ fontSize: v });
       });
+      onIn("#setStSpacing", () => {
+        const v = Number($("#setStSpacing").value);
+        $("#setStSpaceVal").textContent = String(v);
+        patchSubStyle({ letterSpacing: v });
+      });
       onIn("#setStBgOpacity", () => {
         const v = Number($("#setStBgOpacity").value);
         $("#setStBgOpVal").textContent = `${Math.round(v * 100)}%`;
         patchSubStyle({ bgOpacity: v });
+      });
+      onIn("#setStBoxPad", () => {
+        const v = Number($("#setStBoxPad").value);
+        $("#setStBoxPadVal").textContent = `${v}px`;
+        patchSubStyle({ boxPadding: v });
       });
       onIn("#setStOutlineWidth", () => {
         const v = Number($("#setStOutlineWidth").value);
