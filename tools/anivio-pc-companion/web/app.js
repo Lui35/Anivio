@@ -818,6 +818,37 @@
   }
 
   async function startWebPlayer(stream, meta, video, epNum, startSeconds = 0, useAnime4k = state.settings.anime4kEnabled) {
+    // Inside Anivio Desktop, always use embedded lossless MPV with live Anime4K & HUD overlay!
+    if (window.anivioDesktop?.isDesktop) {
+      const skipIntervals = await fetchSkipIntervals(meta, video, epNum, 0).catch(() => []);
+      const totalEps = (meta.videos || []).length || meta.episodes || 0;
+      await window.anivioDesktop.play({
+        streamUrl: stream.url,
+        headers: stream.headers || {},
+        title: meta.name || "Anivio",
+        subtitle: `Episode ${epNum}${video?.title ? " · " + video.title : ""}`,
+        mediaKey: mediaKeyFor(meta.id, epNum),
+        parentMetaId: meta.id,
+        anilistId: meta.anilistId || null,
+        poster: meta.background || meta.poster || "",
+        episode: epNum,
+        episodeTitle: video?.title || video?.name || "",
+        totalEpisodes: totalEps,
+        startSeconds: Number(startSeconds || 0),
+        preset: state.settings.anime4kPreset || "BALANCED",
+        anime4kEnabled: Boolean(useAnime4k),
+        preferredAudio: state.settings.preferredAudio || ["jpn", "ja", "eng"],
+        playbackSpeed: Number(state.settings.playbackSpeed || 1),
+        skipIntervals,
+        autoSkipIntro: Boolean(state.settings.autoSkipIntro),
+        autoSkipOutro: Boolean(state.settings.autoSkipOutro),
+        autoSkipRecap: Boolean(state.settings.autoSkipRecap),
+        showNextAtOutro: state.settings.showNextAtOutro !== false,
+        hasNext: totalEps === 0 || epNum < totalEps,
+      });
+      return;
+    }
+
     closePlayer(false);
     $("#playerOverlay").classList.remove("hidden");
     $("#playerLoading").classList.remove("hidden");
@@ -2307,6 +2338,28 @@
 
     render();
     connectEvents();
+
+    // Listen for events from Anivio Desktop embedded MPV player
+    if (window.anivioDesktop?.onPlayerEvent) {
+      window.anivioDesktop.onPlayerEvent(async (ev) => {
+        if (ev.type === "watched" && ev.anilistId) {
+          const st = ev.totalEpisodes && ev.episode >= ev.totalEpisodes ? "COMPLETED" : "CURRENT";
+          await saveAniListProgress(ev.anilistId, ev.episode, st);
+        } else if (ev.type === "closed") {
+          await api("/api/progress").then((d) => { state.progressItems = d.items || []; }).catch(() => {});
+          if (state.activeMeta && !$("#detailsOverlay").classList.contains("hidden")) {
+            renderDetailsShell(state.activeMeta, null, false);
+          } else if (state.view === "home") {
+            render();
+          }
+        } else if (ev.type === "next" && ev.meta) {
+          const nextEp = Number(ev.meta.episode || 1) + 1;
+          const m = state.activeMeta || { id: ev.meta.parentMetaId, name: ev.meta.title, anilistId: ev.meta.anilistId, background: ev.meta.poster };
+          const vid = (m.videos || []).find((x) => Number(x.episode ?? x.number) === nextEp) || { id: m.id };
+          openStreamsForEpisode(m, vid, nextEp);
+        }
+      });
+    }
 
     // Auto-resume handoff if opened via ?handoff=
     const hId = new URLSearchParams(location.search).get("handoff");

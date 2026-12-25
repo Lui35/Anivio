@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Anivio Player HUD</title>
+  <link rel="stylesheet" href="hud.css" />
+</head>
+<body>
+  <div class="hud" id="hud">
+    <div class="spinner-wrap" id="bufferWrap">
+      <div class="spinner"></div>
+      <div id="bufferLabel">Loading lossless stream…</div>
+    </div>
+
+    <!-- Top Chrome -->
+    <div class="chrome-top">
+      <div class="left">
+        <button class="circle-btn" id="closeBtn" title="Back (Esc)">←</button>
+        <div>
+          <div class="title" id="hudTitle">Anivio</div>
+          <div class="sub" id="hudSub"></div>
+        </div>
+      </div>
+      <div class="right">
+        <select class="pill-select" id="a4kSelect" title="Live Anime4K Shaders">
+          <option value="OFF">Anime4K: Off</option>
+          <option value="FAST">Anime4K: Fast</option>
+          <option value="BALANCED">Anime4K: Balanced</option>
+          <option value="HIGH">Anime4K: High</option>
+          <option value="ULTRA">Anime4K: Ultra</option>
+        </select>
+        <select class="pill-select" id="audioSelect" title="Audio Track"></select>
+        <select class="pill-select" id="subSelect" title="Subtitles"></select>
+        <select class="pill-select" id="speedSelect" title="Speed">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+        <button class="pill-btn" id="watchedBtn">✓ Watched</button>
+      </div>
+    </div>
+
+    <!-- Floating Skip / Next Episode -->
+    <div class="float-actions">
+      <button class="skip-btn hidden" id="skipBtn">
+        <span id="skipLbl">Skip Intro</span>
+        <span class="skip-prov" id="skipProv"></span>
+      </button>
+      <button class="next-btn hidden" id="nextFloatBtn">Next Episode →</button>
+    </div>
+
+    <!-- Bottom Chrome -->
+    <div class="chrome-bottom">
+      <div class="timeline-wrap">
+        <div class="track">
+          <div class="skip-layer" id="skipLayer"></div>
+          <div class="played" id="playedBar"></div>
+        </div>
+        <input type="range" class="scrubber" id="scrubber" min="0" max="1000" value="0" />
+      </div>
+      <div class="bottom-row">
+        <div class="grp">
+          <button class="ctrl-btn" id="playBtn">❚❚</button>
+          <button class="ctrl-btn" id="back10">-10s</button>
+          <button class="ctrl-btn" id="fwd10">+10s</button>
+          <span class="time" id="timeTxt">0:00 / 0:00</span>
+          <span class="badge-live">MPV Lossless</span>
+        </div>
+        <div class="grp">
+          <button class="ctrl-btn" id="muteBtn">🔊</button>
+          <input type="range" class="vol" id="volRange" min="0" max="130" value="100" />
+          <button class="ctrl-btn hidden" id="nextBtn">Next ›</button>
+          <button class="ctrl-btn" id="fsBtn" title="Fullscreen (F)">⛶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="hud.js"></script>
+</body>
+</html>

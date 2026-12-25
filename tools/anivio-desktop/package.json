@@ -1,0 +1,12 @@
+{
+  "name": "anivio-desktop",
+  "version": "1.0.20",
+  "description": "Anivio PC Desktop App with embedded lossless MPV, live Anime4K shaders, IntroDB/AniSkip, and AniList sync.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
