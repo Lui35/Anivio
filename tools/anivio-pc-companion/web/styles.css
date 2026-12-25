@@ -576,7 +576,7 @@ code {
   border-color: rgba(255, 255, 255, 0.35);
 }
 
-.poster-frame img {
+.poster-frame > img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -584,7 +584,7 @@ code {
   transition: transform 0.28s ease;
 }
 
-.poster-card:hover .poster-frame img {
+.poster-card:hover .poster-frame > img {
   transform: scale(1.045);
 }
 
@@ -623,8 +623,11 @@ code {
 .imdb-logo {
   height: 14px;
   width: auto;
+  max-width: 34px;
+  object-fit: contain;
   display: block;
   border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .poster-badge.imdb-pill {
