@@ -851,16 +851,23 @@
     });
 
     try {
+      const needsBrowserTranscode = /\.(mkv|avi|wmv|flv)(\?|$)|x265|hevc|truehd|dts|flac|eac3|ac3|10-?bit/i.test(String(stream.url || "") + " " + String(stream.title || ""));
+      const shouldTranscode = useAnime4k || needsBrowserTranscode;
+      if (shouldTranscode && !useAnime4k) {
+        $("#playerLoadingText").textContent = "Converting MKV/HEVC for browser (or click Open in MPV)…";
+      }
       let url = stream.url;
-      if (useAnime4k) {
+      if (shouldTranscode) {
         const sess = await api("/api/sessions", {
           method: "POST",
           body: JSON.stringify({
             url: stream.url, headers: stream.headers || {},
             title: `${meta.name} Ep ${epNum}`, startSeconds,
             preset: state.settings.anime4kPreset, resolution: state.settings.anime4kResolution,
-            bitrateKbps: 20000, mediaKey: mediaKeyFor(meta.id, epNum),
+            bitrateKbps: 16000, mediaKey: mediaKeyFor(meta.id, epNum),
             preferredAudio: state.settings.preferredAudio,
+            codec: "h264",
+            enhance: Boolean(useAnime4k),
           }),
         });
         state.player.sessionId = sess.sessionId;

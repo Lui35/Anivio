@@ -377,6 +377,8 @@ class TranscodeSession:
     resolution: str
     bitrate_kbps: int
     work_dir: Path
+    codec: str = "hevc"
+    enhance: bool = True
     cache_key: str = ""
     audio_map: list[tuple[int, str]] = dataclasses.field(default_factory=list)
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
@@ -560,9 +562,18 @@ class TranscodeManager:
         known_duration_seconds: Optional[float],
         media_key: str = "",
         preferred_audio: Optional[list[str]] = None,
+        codec: str = "hevc",
+        enhance: bool = True,
     ) -> tuple[TranscodeSession, bool]:
         clamped_bitrate = max(2000, min(50000, int(bitrate_kbps)))
-        cache_key = self._compute_cache_key(media_key.strip() or url, preset, resolution, clamped_bitrate)
+        norm_codec = "h264" if str(codec).lower() in ("h264", "avc", "x264") else "hevc"
+        norm_enhance = bool(enhance)
+        cache_key = self._compute_cache_key(
+            f"{media_key.strip() or url}|{norm_codec}|{'a4k' if norm_enhance else 'raw'}",
+            preset,
+            resolution,
+            clamped_bitrate,
+        )
         start_idx = max(0, int(start_seconds // SEGMENT_SECONDS))
 
         cached: Optional[TranscodeSession] = None
@@ -620,6 +631,8 @@ class TranscodeManager:
             resolution=resolution.upper(),
             bitrate_kbps=clamped_bitrate,
             work_dir=work_dir,
+            codec=norm_codec,
+            enhance=norm_enhance,
             cache_key=cache_key,
             audio_map=audio_map,
             anchor_segment=start_idx,
@@ -743,42 +756,38 @@ class TranscodeManager:
         sess.anchor_segment = start_idx
         seek_sec = float(start_idx * SEGMENT_SECONDS)
 
-        shader_bundle = self.shader_mgr.bundle_path(sess.preset)
-        dims = RESOLUTION_DIMS.get(sess.resolution)
+        shader_bundle = self.shader_mgr.bundle_path(sess.preset) if sess.enhance else None
+        dims = RESOLUTION_DIMS.get(sess.resolution) if sess.enhance else None
 
-        vf_parts = ["format=yuv420p", "hwupload"]
-        if shader_bundle:
-            escaped_shader = self._escape_filter_path(shader_bundle)
-            if dims:
-                w, h = dims
-                vf_parts.append(
-                    f"libplacebo=w={w}:h={h}:format=nv12:force_original_aspect_ratio=decrease:force_divisible_by=2:custom_shader_path='{escaped_shader}'"
-                )
-            else:
-                vf_parts.append(f"libplacebo=format=nv12:custom_shader_path='{escaped_shader}'")
-        elif dims:
-            w, h = dims
-            vf_parts.append(f"libplacebo=w={w}:h={h}:format=nv12:force_original_aspect_ratio=decrease:force_divisible_by=2")
-        else:
-            vf_parts.append("libplacebo=format=nv12")
-
-        vf_parts.extend(["hwdownload", "format=nv12"])
-        vf_graph = ",".join(vf_parts)
-
-        seg_pattern = str(sess.work_dir / "seg_%05d.ts")
-        playlist_tmp = str(sess.work_dir / "ffmpeg_internal.m3u8")
-
+        use_vulkan = bool(sess.enhance)
         cmd = [
             self.ffmpeg_bin,
             "-y",
             "-hide_banner",
             "-loglevel",
             "warning",
-            "-init_hw_device",
-            "vulkan=vk:0",
-            "-filter_hw_device",
-            "vk",
         ]
+        if use_vulkan:
+            cmd.extend(["-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk"])
+            vf_parts = ["format=yuv420p", "hwupload"]
+            if shader_bundle:
+                escaped_shader = self._escape_filter_path(shader_bundle)
+                if dims:
+                    w, h = dims
+                    vf_parts.append(
+                        f"libplacebo=w={w}:h={h}:format=nv12:force_original_aspect_ratio=decrease:force_divisible_by=2:custom_shader_path='{escaped_shader}'"
+                    )
+                else:
+                    vf_parts.append(f"libplacebo=format=nv12:custom_shader_path='{escaped_shader}'")
+            elif dims:
+                w, h = dims
+                vf_parts.append(f"libplacebo=w={w}:h={h}:format=nv12:force_original_aspect_ratio=decrease:force_divisible_by=2")
+            else:
+                vf_parts.append("libplacebo=format=nv12")
+            vf_parts.extend(["hwdownload", "format=nv12"])
+            vf_graph = ",".join(vf_parts)
+        else:
+            vf_graph = "format=yuv420p"
         header_arg = self._format_http_headers(sess.headers)
         if header_arg:
             cmd.extend(["-headers", header_arg])
@@ -796,22 +805,24 @@ class TranscodeManager:
         else:
             map_args.extend(["-map", "0:a?"])
 
+        seg_pattern = str(sess.work_dir / "seg_%05d.ts")
+        playlist_tmp = str(sess.work_dir / "ffmpeg_internal.m3u8")
+
+        encoder_args = (
+            ["-c:v", "h264_nvenc", "-preset", "p2", "-tune", "ll", "-rc", "vbr", "-cq", "20"]
+            if sess.codec == "h264"
+            else ["-c:v", "hevc_nvenc", "-preset", "p2", "-tune", "ll", "-rc", "vbr", "-cq", "20", "-tag:v", "hvc1"]
+        )
+
         cmd.extend(
             map_args
             + [
                 "-sn",
                 "-vf",
                 vf_graph,
-                "-c:v",
-                "hevc_nvenc",
-                "-preset",
-                "p2",
-                "-tune",
-                "ll",
-                "-rc",
-                "vbr",
-                "-cq",
-                "20",
+            ]
+            + encoder_args
+            + [
                 "-b:v",
                 f"{sess.bitrate_kbps}k",
                 "-maxrate",
@@ -822,8 +833,6 @@ class TranscodeManager:
                 "48",
                 "-pix_fmt",
                 "yuv420p",
-                "-tag:v",
-                "hvc1",
                 "-force_key_frames",
                 f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
                 "-c:a",
@@ -1487,6 +1496,10 @@ function revoke(id) {{
                 bitrate_kbps = int(payload.get("bitrateKbps") or 14000)
                 media_key = str(payload.get("mediaKey") or "")
                 pref_audio = [str(x) for x in (payload.get("preferredAudio") or []) if str(x).strip()]
+                codec = str(payload.get("codec") or "hevc")
+                enhance = bool(payload.get("enhance", True))
+                if enhance:
+                    shaders.ensure_shaders()
 
                 sess, cache_hit = transcoder.create_session(
                     url=url,
@@ -1499,6 +1512,8 @@ function revoke(id) {{
                     known_duration_seconds=float(known_dur) if known_dur else None,
                     media_key=media_key,
                     preferred_audio=pref_audio,
+                    codec=codec,
+                    enhance=enhance,
                 )
                 hit_tag = " [CACHE HIT]" if cache_hit else ""
                 print(
