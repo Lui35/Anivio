@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, screen } = require("electron");
 const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
@@ -80,6 +80,7 @@ let desktopPrefs = loadDesktopPrefs();
 let mainWin = null;
 let hudWin = null;
 let companionProc = null;
+let isPlayerFullscreen = false;
 
 // Active native MPV session state
 let mpv = {
@@ -179,15 +180,45 @@ function postJson(urlPath, body) {
   });
 }
 
+function getTargetBounds() {
+  if (!mainWin || mainWin.isDestroyed()) return { x: 0, y: 0, width: 1280, height: 720 };
+  if (isPlayerFullscreen || mainWin.isFullScreen()) {
+    return screen.getDisplayMatching(mainWin.getBounds()).bounds;
+  }
+  return mainWin.getContentBounds();
+}
+
 function syncOverlayBounds() {
   if (!mainWin || mainWin.isDestroyed()) return;
-  const bounds = mainWin.getContentBounds();
+  const bounds = getTargetBounds();
   if (hudWin && !hudWin.isDestroyed()) {
     hudWin.setBounds(bounds);
   }
-  if (mpv.socket && !mpv.socket.destroyed) {
+  if (mpv.socket && !mpv.socket.destroyed && !isPlayerFullscreen) {
     mpvSend(["set_property", "geometry", `${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`]);
   }
+}
+
+async function setPlayerFullscreen(next) {
+  isPlayerFullscreen = Boolean(next);
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.setFullScreen(isPlayerFullscreen);
+  }
+  if (mpv.socket && !mpv.socket.destroyed) {
+    await mpvSend(["set_property", "fullscreen", isPlayerFullscreen ? "yes" : "no"]);
+  }
+  const applyHudBounds = () => {
+    if (hudWin && !hudWin.isDestroyed()) {
+      hudWin.setBounds(getTargetBounds());
+      hudWin.setAlwaysOnTop(true, "screen-saver");
+      hudWin.moveTop();
+      hudWin.focus();
+    }
+  };
+  applyHudBounds();
+  setTimeout(applyHudBounds, 100);
+  setTimeout(applyHudBounds, 280);
+  return isPlayerFullscreen;
 }
 
 function mpvSend(command) {
@@ -354,6 +385,7 @@ async function closeEmbeddedPlayer(notifyMain = true) {
     mpv.proc = null;
   }
   if (hudWin && !hudWin.isDestroyed()) { hudWin.close(); hudWin = null; }
+  isPlayerFullscreen = false;
   const lastMeta = mpv.meta;
   mpv.meta = null;
   mpv.lastSyncedPos = -1;
@@ -369,7 +401,9 @@ async function openEmbeddedPlayer(payload) {
   if (!mainWin || mainWin.isDestroyed()) return { ok: false, error: "No window" };
 
   desktopPrefs = loadDesktopPrefs();
-  const bounds = mainWin.getContentBounds();
+  const startFs = mainWin.isFullScreen();
+  isPlayerFullscreen = startFs;
+  const bounds = getTargetBounds();
   const pipeName = `\\\\.\\pipe\\anivio-desktop-mpv-${crypto.randomBytes(4).toString("hex")}`;
   const mpvBin = findMpvBinary();
   const preset = String(payload.preset || "BALANCED").toUpperCase();
@@ -410,6 +444,9 @@ async function openEmbeddedPlayer(payload) {
     const shaders = resolveShaderPaths(preset);
     if (shaders.length) args.push(`--glsl-shaders=${shaders.join(";")}`);
   }
+  if (startFs) {
+    args.push("--fullscreen");
+  }
   args.push(payload.streamUrl);
 
   logLine(`Launching MPV: ${mpvBin} (${preset}, a4k=${a4kOn}, vol=${desktopPrefs.volume}, mute=${desktopPrefs.muted})`);
@@ -446,6 +483,8 @@ async function openEmbeddedPlayer(payload) {
     width: bounds.width,
     height: bounds.height,
     frame: false,
+    titleBarStyle: "hidden",
+    fullscreenable: false,
     transparent: true,
     alwaysOnTop: true,
     backgroundColor: "#00000000",
@@ -459,6 +498,12 @@ async function openEmbeddedPlayer(payload) {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  hudWin.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11") {
+      event.preventDefault();
+      setPlayerFullscreen(!isPlayerFullscreen);
+    }
   });
   hudWin.setAlwaysOnTop(true, "screen-saver");
   hudWin.moveTop();
@@ -528,6 +573,17 @@ function createMainWindow() {
     if (level >= 2) logLine(`console[${level}]: ${msg}`);
   });
 
+  mainWin.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11") {
+      event.preventDefault();
+      if (hudWin && !hudWin.isDestroyed()) {
+        setPlayerFullscreen(!isPlayerFullscreen);
+      } else {
+        mainWin.setFullScreen(!mainWin.isFullScreen());
+      }
+    }
+  });
+
   mainWin.loadURL(`${COMPANION_URL}/app`);
 
   mainWin.on("move", syncOverlayBounds);
@@ -545,11 +601,11 @@ function createMainWindow() {
 // IPC Handlers
 ipcMain.handle("anivio:play", async (_, payload) => openEmbeddedPlayer(payload));
 ipcMain.handle("anivio:close-player", async () => { await closeEmbeddedPlayer(true); return { ok: true }; });
-ipcMain.handle("anivio:toggle-fullscreen", () => {
+ipcMain.handle("anivio:toggle-fullscreen", async () => {
   if (!mainWin) return false;
+  if (hudWin && !hudWin.isDestroyed()) return setPlayerFullscreen(!isPlayerFullscreen);
   const next = !mainWin.isFullScreen();
   mainWin.setFullScreen(next);
-  setTimeout(syncOverlayBounds, 80);
   return next;
 });
 
@@ -600,10 +656,7 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       break;
     }
     case "toggleFullscreen":
-      if (mainWin) {
-        mainWin.setFullScreen(!mainWin.isFullScreen());
-        setTimeout(syncOverlayBounds, 80);
-      }
+      await setPlayerFullscreen(!isPlayerFullscreen);
       break;
     case "markWatched":
       if (mpv.meta && mainWin && !mainWin.isDestroyed()) {

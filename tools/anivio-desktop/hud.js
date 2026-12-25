@@ -160,6 +160,7 @@
     if (e.target.tagName === "SELECT") return;
     wake();
     if (e.key === "Escape") cmd("close");
+    else if (e.key === "F11") { e.preventDefault(); cmd("toggleFullscreen"); }
     else if (e.key === " ") { e.preventDefault(); cmd("togglePause"); }
     else if (e.key === "ArrowRight") cmd("seekBy", { seconds: 10 });
     else if (e.key === "ArrowLeft") cmd("seekBy", { seconds: -10 });
