@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
+import kotlin.time.Clock
 
 object PcCompanionRepository {
     private val json = Json {
@@ -20,8 +21,11 @@ object PcCompanionRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _uiState = MutableStateFlow(PcCompanionUiState())
     val uiState: StateFlow<PcCompanionUiState> = _uiState.asStateFlow()
+    private val _pcOnline = MutableStateFlow(false)
+    val pcOnline: StateFlow<Boolean> = _pcOnline.asStateFlow()
 
     private var hasLoaded = false
+    private var lastProgressPushMs = 0L
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -190,6 +194,82 @@ object PcCompanionRepository {
                     deviceId = prev.deviceId,
                 )
             }
+        }
+    }
+
+    fun refreshPcOnlineAsync() {
+        ensureLoaded()
+        val state = _uiState.value
+        if (!state.isPaired) {
+            _pcOnline.value = false
+            return
+        }
+        scope.launch {
+            val baseUrl = PcCompanionClient.checkOnlineQuick(
+                endpoints = state.endpoints,
+                token = state.deviceToken,
+                preferredUrl = state.lastReachableUrl,
+            )
+            _pcOnline.value = baseUrl != null
+            if (baseUrl != null && baseUrl != state.lastReachableUrl) {
+                updateAndPersist { it.copy(lastReachableUrl = baseUrl) }
+            }
+        }
+    }
+
+    suspend fun sendAddonsToPc(bundle: String, mode: String = "merge"): Result<String> {
+        ensureLoaded()
+        val state = _uiState.value
+        if (!state.isPaired) {
+            return Result.failure(IllegalStateException("Pair with your PC first in Settings."))
+        }
+        val baseUrl = PcCompanionClient.checkOnlineQuick(
+            endpoints = state.endpoints,
+            token = state.deviceToken,
+            preferredUrl = state.lastReachableUrl,
+        ) ?: run {
+            _pcOnline.value = false
+            return Result.failure(IllegalStateException("PC is offline or unreachable on this network."))
+        }
+        _pcOnline.value = true
+        return PcCompanionClient.pushAddons(baseUrl, state.deviceToken, bundle, mode).map { (added, skipped) ->
+            "Sent to PC: $added new add-ons ($skipped already present)"
+        }
+    }
+
+    suspend fun handoffToPc(payload: PcHandoffPayload): Result<String> {
+        ensureLoaded()
+        val state = _uiState.value
+        if (!state.isPaired) {
+            return Result.failure(IllegalStateException("Pair with your PC first in Settings."))
+        }
+        val baseUrl = PcCompanionClient.checkOnlineQuick(
+            endpoints = state.endpoints,
+            token = state.deviceToken,
+            preferredUrl = state.lastReachableUrl,
+        ) ?: run {
+            _pcOnline.value = false
+            return Result.failure(IllegalStateException("PC is offline or unreachable on this network."))
+        }
+        _pcOnline.value = true
+        return PcCompanionClient.sendHandoff(baseUrl, state.deviceToken, payload)
+    }
+
+    fun syncProgressToPcAsync(payload: PcSyncProgressPayload, force: Boolean = false) {
+        ensureLoaded()
+        val state = _uiState.value
+        if (!state.isPaired) return
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (!force && now - lastProgressPushMs < 12_000L) return
+        lastProgressPushMs = now
+        val target = state.lastReachableUrl ?: state.endpoints.firstOrNull() ?: return
+        scope.launch {
+            val ok = PcCompanionClient.pushProgress(
+                baseUrl = target,
+                token = state.deviceToken,
+                payload = payload.copy(updatedAtMs = if (payload.updatedAtMs > 0L) payload.updatedAtMs else now),
+            )
+            _pcOnline.value = ok
         }
     }
 

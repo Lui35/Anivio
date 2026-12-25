@@ -61,6 +61,61 @@ private data class SessionResponsePayload(
     val durationSeconds: Double = 1440.0,
 )
 
+@Serializable
+data class PcSyncProgressPayload(
+    val mediaKey: String,
+    val parentMetaId: String = "",
+    val anilistId: Int? = null,
+    val title: String = "",
+    val poster: String = "",
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val streamUrl: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val source: String = "mobile",
+    val completed: Boolean = false,
+    val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class PcHandoffPayload(
+    val mediaKey: String,
+    val parentMetaId: String = "",
+    val anilistId: Int? = null,
+    val title: String = "",
+    val poster: String = "",
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val streamUrl: String,
+    val headers: Map<String, String> = emptyMap(),
+    val target: String = "",
+    val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+private data class AddonsPushResponsePayload(
+    val added: Int = 0,
+    val skipped: Int = 0,
+)
+
+@Serializable
+private data class ProgressListResponsePayload(
+    val items: List<PcSyncProgressPayload> = emptyList(),
+)
+
+@Serializable
+private data class HandoffResponsePayload(
+    val ok: Boolean = false,
+    val target: String = "web",
+    val launchedMpv: Boolean = false,
+)
+
 internal object PcCompanionClient {
     private val client by lazy(::createApiHttpClient)
     private val json = Json { ignoreUnknownKeys = true }
@@ -268,6 +323,105 @@ internal object PcCompanionClient {
                     header("Authorization", "Bearer $token")
                 }.execute { /* drain */ }
             }
+        }
+    }
+
+    suspend fun checkOnlineQuick(
+        endpoints: List<String>,
+        token: String,
+        preferredUrl: String? = null,
+    ): String? = withContext(Dispatchers.Default) {
+        if (endpoints.isEmpty() || token.isBlank()) return@withContext null
+        val ordered = buildList {
+            preferredUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            endpoints.forEach { if (it != preferredUrl) add(it) }
+        }
+        findFirstReachableRaw(ordered, timeoutMs = 1_800L) { baseUrl ->
+            getHealth(baseUrl, token).takeIf { it.ok }
+        }?.first
+    }
+
+    suspend fun pushAddons(
+        baseUrl: String,
+        token: String,
+        bundle: String,
+        mode: String = "merge",
+    ): Result<Pair<Int, Int>> = withContext(Dispatchers.Default) {
+        runCatching {
+            val bodyJson = buildJsonObject {
+                put("bundle", bundle)
+                put("mode", mode)
+            }.toString()
+            val resp = client.prepareRequest("${baseUrl.trimEnd('/')}/api/addons") {
+                method = HttpMethod.Post
+                header("Authorization", "Bearer $token")
+                header("Content-Type", "application/json")
+                header("Accept", "application/json")
+                setBody(bodyJson)
+            }.execute { response ->
+                val status = response.status.value
+                val raw = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
+                check(status in 200..299) { "PC rejected add-ons ($status): ${raw.take(120)}" }
+                json.decodeFromString<AddonsPushResponsePayload>(raw)
+            }
+            resp.added to resp.skipped
+        }
+    }
+
+    suspend fun pushProgress(
+        baseUrl: String,
+        token: String,
+        payload: PcSyncProgressPayload,
+    ): Boolean = withContext(Dispatchers.Default) {
+        runCatching {
+            val bodyJson = json.encodeToString(PcSyncProgressPayload.serializer(), payload)
+            client.prepareRequest("${baseUrl.trimEnd('/')}/api/progress") {
+                method = HttpMethod.Post
+                header("Authorization", "Bearer $token")
+                header("Content-Type", "application/json")
+                header("Accept", "application/json")
+                setBody(bodyJson)
+            }.execute { response -> response.status.value in 200..299 }
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchProgress(
+        baseUrl: String,
+        token: String,
+    ): List<PcSyncProgressPayload> = withContext(Dispatchers.Default) {
+        runCatching {
+            client.prepareRequest("${baseUrl.trimEnd('/')}/api/progress") {
+                method = HttpMethod.Get
+                header("Authorization", "Bearer $token")
+                header("Accept", "application/json")
+            }.execute { response ->
+                if (response.status.value !in 200..299) return@execute emptyList()
+                val raw = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
+                json.decodeFromString<ProgressListResponsePayload>(raw).items
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun sendHandoff(
+        baseUrl: String,
+        token: String,
+        payload: PcHandoffPayload,
+    ): Result<String> = withContext(Dispatchers.Default) {
+        runCatching {
+            val bodyJson = json.encodeToString(PcHandoffPayload.serializer(), payload)
+            val resp = client.prepareRequest("${baseUrl.trimEnd('/')}/api/handoff") {
+                method = HttpMethod.Post
+                header("Authorization", "Bearer $token")
+                header("Content-Type", "application/json")
+                header("Accept", "application/json")
+                setBody(bodyJson)
+            }.execute { response ->
+                val status = response.status.value
+                val raw = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
+                check(status in 200..299) { "PC rejected handoff ($status): ${raw.take(120)}" }
+                json.decodeFromString<HandoffResponsePayload>(raw)
+            }
+            if (resp.launchedMpv) "Opened in MPV on PC" else "Sent to Anivio PC Web"
         }
     }
 

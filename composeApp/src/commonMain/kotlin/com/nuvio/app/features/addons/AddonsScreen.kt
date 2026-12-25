@@ -17,18 +17,25 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +50,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +70,9 @@ import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioSectionLabel
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.pccompanion.PcCompanionRepository
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import com.nuvio.app.features.usenet.UsenetNoticeDialog
@@ -113,14 +124,20 @@ private fun AddonsPageHeader(
     modifier: Modifier = Modifier,
 ) {
     val uiState by AddonRepository.uiState.collectAsStateWithLifecycle()
+    val pcState by remember { PcCompanionRepository.ensureLoaded(); PcCompanionRepository.uiState }.collectAsStateWithLifecycle()
     val pendingTrackingConsent by AddonRepository.pendingTrackingConsent.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     var addonUrl by rememberSaveable { mutableStateOf("") }
     var formMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var installModalState by remember { mutableStateOf<AddonInstallModalState?>(null) }
+    var showImportBundleDialog by rememberSaveable { mutableStateOf(false) }
+    var importBundleInput by rememberSaveable { mutableStateOf("") }
+    var importMode by rememberSaveable { mutableStateOf(AddonImportMode.MERGE) }
     val enterAddonUrlMessage = stringResource(Res.string.addons_error_enter_url)
+    val emptyExportMessage = stringResource(Res.string.addons_bundle_empty_export)
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
     val uriHandler = LocalUriHandler.current
+    val clipboardManager = LocalClipboardManager.current
 
     fun installAddon(requestedUrl: String) {
         if (installModalState == AddonInstallModalState.Checking) return
@@ -150,7 +167,34 @@ private fun AddonsPageHeader(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SectionHeader(stringResource(Res.string.addons_section_overview))
-        OverviewCard(overview = overview)
+        OverviewCard(
+            overview = overview,
+            onExportAll = {
+                if (uiState.addons.isEmpty()) {
+                    NuvioToastController.show(emptyExportMessage)
+                } else {
+                    val bundle = AddonRepository.exportAddonBundle()
+                    clipboardManager.setText(AnnotatedString(bundle))
+                    NuvioToastController.show("Copied ${uiState.addons.size} add-ons to clipboard")
+                }
+            },
+            onImportBundle = {
+                importBundleInput = ""
+                importMode = AddonImportMode.MERGE
+                showImportBundleDialog = true
+            },
+            onSendToPc = if (pcState.isPaired && uiState.addons.isNotEmpty()) {
+                {
+                    val bundle = AddonRepository.exportAddonBundle()
+                    coroutineScope.launch {
+                        val res = PcCompanionRepository.sendAddonsToPc(bundle, mode = "merge")
+                        NuvioToastController.show(res.getOrElse { it.message ?: "Failed to send to PC" })
+                    }
+                }
+            } else {
+                null
+            },
+        )
 
         SectionHeader(stringResource(Res.string.addons_section_add_addon))
         AddAddonCard(
@@ -165,6 +209,13 @@ private fun AddonsPageHeader(
                 val requestedUrl = addonUrl.trim()
                 if (requestedUrl.isBlank()) {
                     formMessage = enterAddonUrlMessage
+                    return@AddAddonCard
+                }
+                if (isLikelyAddonBundleInput(requestedUrl)) {
+                    importBundleInput = requestedUrl
+                    importMode = AddonImportMode.MERGE
+                    showImportBundleDialog = true
+                    addonUrl = ""
                     return@AddAddonCard
                 }
 
@@ -209,6 +260,111 @@ private fun AddonsPageHeader(
         if (uiState.addons.isEmpty()) {
             EmptyStateCard(usePersonalMediaCopy = usePersonalMediaCopy)
         }
+    }
+
+    if (showImportBundleDialog) {
+        val parsed = remember(importBundleInput) { parseAddonBundleInput(importBundleInput) }
+        val existingUrls = remember(uiState.addons) { uiState.addons.map(ManagedAddon::manifestUrl).toSet() }
+        val newCount = remember(parsed, existingUrls) {
+            parsed.entries.count { it.url !in existingUrls }
+        }
+        val alreadyInstalledCount = parsed.entries.size - newCount
+        AlertDialog(
+            onDismissRequest = { showImportBundleDialog = false },
+            title = { Text(stringResource(Res.string.addons_bundle_title_import)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = importBundleInput,
+                        onValueChange = { importBundleInput = it },
+                        placeholder = { Text(stringResource(Res.string.addons_bundle_paste_hint)) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (importBundleInput.isNotBlank()) {
+                        if (parsed.isValid) {
+                            val summary = buildString {
+                                append("Found ${parsed.entries.size} add-ons")
+                                append(" ($newCount new")
+                                if (alreadyInstalledCount > 0) append(", $alreadyInstalledCount already installed")
+                                if (parsed.skippedCount > 0) append(", ${parsed.skippedCount} invalid skipped")
+                                append(")")
+                            }
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Text(
+                                text = parsed.errorMessage ?: "Invalid add-on bundle.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            RadioButton(
+                                selected = importMode == AddonImportMode.MERGE,
+                                onClick = { importMode = AddonImportMode.MERGE },
+                            )
+                            Text(
+                                text = stringResource(Res.string.addons_bundle_mode_merge),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            RadioButton(
+                                selected = importMode == AddonImportMode.REPLACE,
+                                onClick = { importMode = AddonImportMode.REPLACE },
+                            )
+                            Text(
+                                text = stringResource(Res.string.addons_bundle_mode_replace),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = parsed.isValid,
+                    onClick = {
+                        val entriesToImport = parsed.entries
+                        val selectedMode = importMode
+                        showImportBundleDialog = false
+                        coroutineScope.launch {
+                            val summary = AddonRepository.importAddonBundle(entriesToImport, selectedMode)
+                            if (summary.errorMessage != null) {
+                                NuvioToastController.show(summary.errorMessage)
+                            } else {
+                                val msg = if (selectedMode == AddonImportMode.REPLACE) {
+                                    "Replaced list: ${summary.totalAfterImport} add-ons (${summary.addedCount} new)"
+                                } else {
+                                    "Imported ${summary.addedCount} new add-ons (${summary.skippedExistingCount} skipped)"
+                                }
+                                NuvioToastController.show(msg)
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(Res.string.addons_bundle_import))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportBundleDialog = false }) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+            },
+        )
     }
 
     val trackingConsentManifest = pendingTrackingConsent
@@ -399,7 +555,12 @@ private fun SectionHeader(text: String) {
 }
 
 @Composable
-private fun OverviewCard(overview: AddonOverview) {
+private fun OverviewCard(
+    overview: AddonOverview,
+    onExportAll: () -> Unit,
+    onImportBundle: () -> Unit,
+    onSendToPc: (() -> Unit)? = null,
+) {
     NuvioSurfaceCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -422,6 +583,44 @@ private fun OverviewCard(overview: AddonOverview) {
                 label = stringResource(Res.string.addons_overview_catalogs),
                 modifier = Modifier.weight(1f),
             )
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(modifier = Modifier.height(12.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = onExportAll) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(Res.string.addons_bundle_export_all))
+            }
+            OutlinedButton(onClick = onImportBundle) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(Res.string.addons_bundle_import))
+            }
+            if (onSendToPc != null) {
+                OutlinedButton(onClick = onSendToPc) {
+                    Icon(
+                        imageVector = Icons.Rounded.Computer,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(Res.string.addons_bundle_send_to_pc))
+                }
+            }
         }
     }
 }

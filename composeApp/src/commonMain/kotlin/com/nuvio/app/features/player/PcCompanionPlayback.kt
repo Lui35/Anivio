@@ -4,9 +4,12 @@ import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.pccompanion.PcCompanionClient
 import com.nuvio.app.features.pccompanion.PcCompanionRepository
 import com.nuvio.app.features.pccompanion.PcCompanionUiState
+import com.nuvio.app.features.pccompanion.PcHandoffPayload
+import com.nuvio.app.features.pccompanion.PcSyncProgressPayload
 import com.nuvio.app.features.servers.ServerStreams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
 
 private val ANIME_ID_PREFIXES = setOf("mal", "kitsu", "anilist", "anidb")
 
@@ -229,4 +232,93 @@ internal fun PlayerScreenRuntime.tryRecoverFromPcEnhanceError(): Boolean {
     errorMessage = null
     NuvioToastController.show("PC connection lost — resumed original stream")
     return true
+}
+
+internal fun PlayerScreenRuntime.extractAniListId(): Int? {
+    val id = parentMetaId.trim()
+    return if (id.startsWith("anilist:", ignoreCase = true)) {
+        id.substringAfter(':').substringBefore(':').toIntOrNull()
+    } else {
+        null
+    }
+}
+
+internal fun PlayerScreenRuntime.buildPcSyncProgressPayload(completed: Boolean = false): PcSyncProgressPayload? {
+    val url = pcOriginalDirectUrl ?: activeSourceUrl
+    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+        return null
+    }
+    val headers = pcOriginalHeaders.ifEmpty { activeSourceHeaders }
+    val ep = activeEpisodeNumber ?: 1
+    val key = if (parentMetaId.isNotBlank()) "$parentMetaId|e$ep" else buildPcMediaCacheKey()
+    if (key.isBlank()) return null
+    val posMs = playbackSnapshot.positionMs.takeIf { it > 0L } ?: activeInitialPositionMs
+    val durMs = playbackSnapshot.durationMs.coerceAtLeast(0L)
+    return PcSyncProgressPayload(
+        mediaKey = key,
+        parentMetaId = parentMetaId,
+        anilistId = extractAniListId(),
+        title = title,
+        poster = playerMeta?.poster.orEmpty(),
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+        episodeTitle = episodeTitle.orEmpty(),
+        positionMs = posMs,
+        durationMs = durMs,
+        streamUrl = url,
+        headers = headers,
+        source = "mobile",
+        completed = completed,
+        updatedAtMs = Clock.System.now().toEpochMilliseconds(),
+    )
+}
+
+internal fun PlayerScreenRuntime.syncCurrentProgressToPc(force: Boolean = false) {
+    if (!PcCompanionRepository.snapshot().isPaired) return
+    val payload = buildPcSyncProgressPayload(completed = isCurrentPlaybackAtEndingOrComplete()) ?: return
+    PcCompanionRepository.syncProgressToPcAsync(payload, force = force)
+}
+
+internal fun PlayerScreenRuntime.continueOnPc() {
+    val state = PcCompanionRepository.snapshot()
+    if (!state.isPaired) {
+        NuvioToastController.show("Pair with your PC first in Settings")
+        return
+    }
+    val url = (pcOriginalDirectUrl ?: activeSourceUrl).takeIf {
+        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+    } ?: run {
+        NuvioToastController.show("This stream cannot be handed off to PC")
+        return
+    }
+    val headers = pcOriginalHeaders.ifEmpty { activeSourceHeaders }
+    val posMs = playbackSnapshot.positionMs.takeIf { it > 0L } ?: activeInitialPositionMs
+    val durMs = playbackSnapshot.durationMs.coerceAtLeast(0L)
+    val ep = activeEpisodeNumber ?: 1
+    val key = if (parentMetaId.isNotBlank()) "$parentMetaId|e$ep" else buildPcMediaCacheKey()
+    // Pause locally so both devices don't play audio simultaneously
+    if (playbackSnapshot.isPlaying) {
+        togglePlayback()
+    }
+    scope.launch {
+        NuvioToastController.show("Sending to ${state.serverName.ifBlank { "PC" }}…")
+        val res = PcCompanionRepository.handoffToPc(
+            PcHandoffPayload(
+                mediaKey = key,
+                parentMetaId = parentMetaId,
+                anilistId = extractAniListId(),
+                title = title,
+                poster = playerMeta?.poster.orEmpty(),
+                season = activeSeasonNumber,
+                episode = activeEpisodeNumber,
+                episodeTitle = episodeTitle.orEmpty(),
+                positionMs = posMs,
+                durationMs = durMs,
+                streamUrl = url,
+                headers = headers,
+                updatedAtMs = Clock.System.now().toEpochMilliseconds(),
+            ),
+        )
+        NuvioToastController.show(res.getOrElse { it.message ?: "Failed to continue on PC" })
+    }
 }

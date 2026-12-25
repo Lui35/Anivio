@@ -313,6 +313,105 @@ object AddonRepository {
         }
     }
 
+    fun exportAddonBundle(): String = encodeAddonBundle(_uiState.value.addons)
+
+    fun exportAddonBundleEntries(): List<AddonBundleEntry> =
+        buildAddonBundle(_uiState.value.addons).addons
+
+    suspend fun importAddonBundle(
+        entries: List<AddonBundleEntry>,
+        mode: AddonImportMode = AddonImportMode.MERGE,
+    ): AddonBundleImportSummary {
+        if (isUsingPrimaryAddonsFromSecondaryProfile()) {
+            return AddonBundleImportSummary(
+                addedCount = 0,
+                updatedCount = 0,
+                skippedExistingCount = 0,
+                totalAfterImport = _uiState.value.addons.size,
+                errorMessage = getString(Res.string.profile_primary_addons_required),
+            )
+        }
+        val normalized = entries.mapNotNull { entry ->
+            normalizeBundleManifestUrl(entry.url)?.let { url -> entry.copy(url = url) }
+        }.distinctBy(AddonBundleEntry::url)
+        if (normalized.isEmpty()) {
+            return AddonBundleImportSummary(
+                addedCount = 0,
+                updatedCount = 0,
+                skippedExistingCount = 0,
+                totalAfterImport = _uiState.value.addons.size,
+                errorMessage = "No valid add-on URLs to import.",
+            )
+        }
+
+        val currentAddons = _uiState.value.addons
+        val existingByUrl = currentAddons.associateBy(ManagedAddon::manifestUrl)
+        var addedCount = 0
+        var updatedCount = 0
+        var skippedExistingCount = 0
+        val urlsToRefresh = mutableListOf<String>()
+
+        val nextAddons = when (mode) {
+            AddonImportMode.MERGE -> {
+                val list = currentAddons.toMutableList()
+                normalized.forEach { entry ->
+                    val existing = existingByUrl[entry.url]
+                    if (existing != null) {
+                        skippedExistingCount++
+                    } else {
+                        addedCount++
+                        val item = ManagedAddon(
+                            manifestUrl = entry.url,
+                            userSetName = entry.name?.takeIf { it.isNotBlank() },
+                            enabled = entry.enabled,
+                            isRefreshing = entry.enabled,
+                        )
+                        list.add(item)
+                        if (entry.enabled) urlsToRefresh.add(entry.url)
+                    }
+                }
+                list
+            }
+            AddonImportMode.REPLACE -> {
+                activeRefreshJobs.cancelAll()
+                normalized.map { entry ->
+                    val existing = existingByUrl[entry.url]
+                    if (existing != null) {
+                        updatedCount++
+                        val updated = existing.copy(
+                            userSetName = entry.name?.takeIf { it.isNotBlank() } ?: existing.userSetName,
+                            enabled = entry.enabled,
+                            isRefreshing = entry.enabled && existing.manifest == null,
+                        )
+                        if (updated.enabled && updated.manifest == null) urlsToRefresh.add(entry.url)
+                        updated
+                    } else {
+                        addedCount++
+                        if (entry.enabled) urlsToRefresh.add(entry.url)
+                        ManagedAddon(
+                            manifestUrl = entry.url,
+                            userSetName = entry.name?.takeIf { it.isNotBlank() },
+                            enabled = entry.enabled,
+                            isRefreshing = entry.enabled,
+                        )
+                    }
+                }
+            }
+        }
+
+        _uiState.value = AddonsUiState(addons = nextAddons)
+        persist()
+        pushToServer()
+        urlsToRefresh.distinct().forEach { url -> refreshAddon(url) }
+
+        return AddonBundleImportSummary(
+            addedCount = addedCount,
+            updatedCount = updatedCount,
+            skippedExistingCount = skippedExistingCount,
+            totalAfterImport = nextAddons.size,
+        )
+    }
+
     fun refreshAll() {
         _uiState.value.addons.filter { it.enabled }.distinctBy { it.manifestUrl }.forEach { addon ->
             refreshAddon(

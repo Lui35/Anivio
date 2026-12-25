@@ -53,4 +53,13 @@
     <string name="player_next_episode_hold_to_skip_filler">Hold 3s to skip to Ep %1$d</string>
     <string name="player_next_episode_holding_play_filler">Playing filler Ep %1$d in %2$ds…</string>
     <string name="player_next_episode_holding_skip_filler">Skipping to Ep %1$d in %2$ds…</string>
+    <string name="addons_bundle_export_all">Export All</string>
+    <string name="addons_bundle_import">Import Bundle</string>
+    <string name="addons_bundle_send_to_pc">Send to PC</string>
+    <string name="addons_bundle_title_import">Import Add-ons Bundle</string>
+    <string name="addons_bundle_paste_hint">Paste anivio-addons://v1:…, JSON, or one URL per line</string>
+    <string name="addons_bundle_mode_merge">Merge (keep existing)</string>
+    <string name="addons_bundle_mode_replace">Replace all</string>
+    <string name="addons_bundle_empty_export">No add-ons installed to export yet.</string>
+    <string name="addons_bundle_exported_count">Copied %1$d add-ons to clipboard.</string>
 </resources>

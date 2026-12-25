@@ -493,6 +493,7 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
         snapshot = playbackSnapshot,
         forceCompleted = isCurrentPlaybackAtEndingOrComplete(),
     )
+    syncCurrentProgressToPc(force = true)
 }
 
 internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
@@ -559,6 +560,7 @@ internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
         syncRemote = false,
         forceCompleted = isCurrentPlaybackAtEndingOrComplete(),
     )
+    syncCurrentProgressToPc(force = false)
 }
 
 internal val AndroidPlaybackEngine.switchTarget: AndroidPlaybackEngine
