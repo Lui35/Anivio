@@ -48,7 +48,17 @@
       playbackSpeed: 1,
       heroEnabled: true,
       posterStyle: "portrait",
+      posterRadius: "rounded",
+      posterWidth: 168,
+      cardDepthEnabled: true,
+      cwStyle: "wide",
+      showCatalogType: false,
       hideLabels: false,
+      episodeCardStyle: "horizontal",
+      fillerVisibility: "filler_only",
+      fillerBadgeStyle: "amber_pill",
+      includeRecapAsFiller: true,
+      blurUnwatched: false,
       theme: "white",
       amoled: false,
     },
@@ -151,6 +161,11 @@
   function applyTheme() {
     document.body.setAttribute("data-theme", state.settings.theme || "white");
     document.body.setAttribute("data-amoled", state.settings.amoled ? "true" : "false");
+    document.body.setAttribute("data-card-depth", state.settings.cardDepthEnabled !== false ? "true" : "false");
+    const r = state.settings.posterRadius === "classic" ? "6px" : (state.settings.posterRadius === "pill" ? "20px" : "12px");
+    document.documentElement.style.setProperty("--poster-radius", r);
+    const w = Math.max(136, Math.min(220, Number(state.settings.posterWidth || 168)));
+    document.documentElement.style.setProperty("--poster-w", `${w}px`);
   }
 
   function updateHeader() {
@@ -507,6 +522,50 @@
 
   function findProgress(parentId, ep) {
     return state.progressItems.find((p) => p.mediaKey === mediaKeyFor(parentId, ep));
+  }
+
+  // --- Real Anime Filler Classification (mirrors AnimeFillerRepository.kt) ---
+  const fillerCache = new Map();
+
+  async function fetchFillerMap(parentId) {
+    if (!parentId) return {};
+    if (fillerCache.has(parentId)) return fillerCache.get(parentId);
+    const provider = String(parentId).split(":")[0].toLowerCase();
+    const rawId = String(parentId).split(":")[1];
+    if (!["mal", "kitsu", "anilist", "anidb"].includes(provider) || !rawId) return {};
+
+    let malId = provider === "mal" ? Number(rawId) : null;
+    if (!malId) {
+      try {
+        const mapping = await proxyJson(`https://api.ani.zip/mappings?${provider}_id=${encodeURIComponent(rawId)}`);
+        malId = mapping?.mappings?.mal_id || null;
+      } catch {}
+    }
+    if (!malId) return {};
+
+    const result = {};
+    try {
+      const resp = await proxyJson(`https://jikan.lucashdo.com/v1/anime/${malId}/episodes?page=1`);
+      for (const ep of resp?.data || []) {
+        const num = Number(ep?.number || ep?.mal_id || 0);
+        if (num > 0 && (ep.filler !== undefined || ep.recap !== undefined)) {
+          result[num] = { filler: Boolean(ep.filler), recap: Boolean(ep.recap) };
+        }
+      }
+    } catch {}
+    fillerCache.set(parentId, result);
+    return result;
+  }
+
+  function fillerBadgeHtml(classification) {
+    const vis = state.settings.fillerVisibility || "filler_only";
+    if (vis === "hidden" || !classification) return "";
+    const includeRecap = state.settings.includeRecapAsFiller !== false;
+    const isFiller = classification.filler === true || (includeRecap && classification.recap === true);
+    if (vis === "filler_only" && !isFiller) return "";
+    const style = state.settings.fillerBadgeStyle || "amber_pill";
+    const label = isFiller ? (classification.recap && !classification.filler ? "Recap" : "Filler") : "Canon";
+    return `<span class="filler-badge ${esc(style)} ${isFiller ? "is-filler" : "is-canon"}">${label}</span>`;
   }
 
   // --- Skip Segment Fetchers: IntroDB + SkipDB + AniSkip ---
@@ -947,8 +1006,9 @@
               ${cw.map((p) => {
                 const frac = p.durationMs > 0 ? Math.min(100, Math.round((p.positionMs / p.durationMs) * 100)) : 0;
                 const tag = p.source?.includes("mobile") ? "From Phone" : (p.source === "pc-mpv" ? "MPV" : "PC");
+                const cwCls = `style-${state.settings.cwStyle || "wide"}`;
                 return `
-                  <div class="cw-card" data-resume='${esc(JSON.stringify(p))}'>
+                  <div class="cw-card ${cwCls}" data-resume='${esc(JSON.stringify(p))}'>
                     <div class="cw-media">
                       <img src="${esc(p.poster || "")}" alt="" />
                       <span class="cw-top-tag">${esc(tag)} · ${fmtTime(p.positionMs)}</span>
@@ -974,7 +1034,7 @@
           <section class="shelf">
             <div class="shelf-head">
               <div>
-                <h2 class="shelf-title" style="display:inline">${esc(sec.title)}</h2>
+                <h2 class="shelf-title" style="display:inline">${esc(sec.title)}${state.settings.showCatalogType ? ` · ${esc(sec.type.toUpperCase())}` : ""}</h2>
                 <span class="shelf-sub">${esc(sec.addonName)}</span>
               </div>
             </div>
@@ -1060,6 +1120,8 @@
     if (state.settingsSubPage === "anilist") return renderAniListPage();
     if (state.settingsSubPage === "pc") return renderPcSettingsPage();
     if (state.settingsSubPage === "layout") return renderLayoutSettingsPage();
+    if (state.settingsSubPage === "posters") return renderPosterSettingsPage();
+    if (state.settingsSubPage === "details") return renderDetailsSettingsPage();
     if (state.settingsSubPage === "appearance") return renderAppearancePage();
     if (state.settingsSubPage === "backup") return renderBackupPage();
 
@@ -1067,25 +1129,49 @@
     return `
       <div class="page-pad" style="max-width:860px">
         <h1 class="page-title">Settings</h1>
+
+        <div class="settings-cat-label">You</div>
         <div class="nuvio-group">
-          <div class="nuvio-row clickable" data-sub="addons">
-            <div>
-              <strong>Add-ons</strong>
-              <div class="muted small">${state.addons.length} installed · Export &amp; Import bundle</div>
-            </div>
-            <span class="muted">›</span>
-          </div>
           <div class="nuvio-row clickable" data-sub="anilist">
             <div>
               <strong>AniList Tracking</strong>
-              <div class="muted small">${s.anilistUser ? `Connected as ${esc(s.anilistUser.name)}` : "Not connected"}</div>
+              <div class="muted small">${s.anilistUser ? `Connected as ${esc(s.anilistUser.name)}` : "Sign in to sync anime lists &amp; watched status"}</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+        </div>
+
+        <div class="settings-cat-label">Look</div>
+        <div class="nuvio-group">
+          <div class="nuvio-row clickable" data-sub="appearance">
+            <div>
+              <strong>Appearance</strong>
+              <div class="muted small">Theme: ${esc(s.theme)} ${s.amoled ? "· AMOLED Black" : ""}</div>
             </div>
             <span class="muted">›</span>
           </div>
           <div class="nuvio-row clickable" data-sub="layout">
             <div>
-              <strong>Layout</strong>
-              <div class="muted small">Hero: ${s.heroEnabled !== false ? "On" : "Off"} · Cards: ${esc(s.posterStyle || "portrait")}</div>
+              <strong>Home Layout</strong>
+              <div class="muted small">Hero: ${s.heroEnabled !== false ? "On" : "Off"} · CW: ${esc(s.cwStyle || "wide")} · Live preview</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+          <div class="nuvio-row clickable" data-sub="posters">
+            <div>
+              <strong>Poster Cards</strong>
+              <div class="muted small">${esc(s.posterStyle || "portrait")} · ${esc(s.posterRadius || "rounded")} · ${Number(s.posterWidth || 168)}px · Live preview</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
+        </div>
+
+        <div class="settings-cat-label">Watch</div>
+        <div class="nuvio-group">
+          <div class="nuvio-row clickable" data-sub="details">
+            <div>
+              <strong>Details Screen &amp; Fillers</strong>
+              <div class="muted small">Episodes: ${esc(s.episodeCardStyle || "horizontal")} · Filler: ${esc(s.fillerVisibility || "filler_only")} (${esc(s.fillerBadgeStyle || "amber_pill")})</div>
             </div>
             <span class="muted">›</span>
           </div>
@@ -1096,24 +1182,32 @@
             </div>
             <span class="muted">›</span>
           </div>
-          <div class="nuvio-row clickable" data-sub="appearance">
+        </div>
+
+        <div class="settings-cat-label">Services</div>
+        <div class="nuvio-group">
+          <div class="nuvio-row clickable" data-sub="addons">
             <div>
-              <strong>Appearance</strong>
-              <div class="muted small">Theme: ${esc(s.theme)} ${s.amoled ? "· AMOLED" : ""}</div>
+              <strong>Add-ons</strong>
+              <div class="muted small">${state.addons.length} installed · Export &amp; Import bundle</div>
             </div>
             <span class="muted">›</span>
           </div>
+        </div>
+
+        <div class="settings-cat-label">Transfer &amp; Companion</div>
+        <div class="nuvio-group">
           <div class="nuvio-row clickable" data-sub="backup">
             <div>
               <strong>Backup &amp; Transfer</strong>
-              <div class="muted small">Export or import all add-ons &amp; customized settings in one string</div>
+              <div class="muted small">Export or import all add-ons, theme, Anime4K &amp; skip API keys</div>
             </div>
             <span class="muted">›</span>
           </div>
           <a class="nuvio-row clickable" href="/pair" target="_blank" style="text-decoration:none;color:inherit">
             <div>
               <strong>Phone Pairing QR</strong>
-              <div class="muted small">${esc(state.status?.gpu || "PC Companion")} · Pair phone for Continue on PC</div>
+              <div class="muted small">${esc(state.status?.gpu || "PC Companion")} · Pair mobile for Continue on PC &amp; LAN sync</div>
             </div>
             <span class="muted">↗</span>
           </a>
@@ -1204,27 +1298,178 @@
 
   function renderLayoutSettingsPage() {
     const s = state.settings;
+    const sample = state.catalogSections[0]?.items[0] || { name: "Sample Anime", poster: "", background: "", releaseInfo: "2026" };
+    const cwCls = `style-${s.cwStyle || "wide"}`;
     return `
-      <div class="page-pad" style="max-width:760px">
+      <div class="page-pad" style="max-width:860px">
         <div class="row-flex">
           <button class="circle-btn" data-sub="root">←</button>
-          <h1 class="page-title">Layout</h1>
+          <h1 class="page-title">Home Layout</h1>
         </div>
+
+        <div class="live-preview-box">
+          <div class="preview-label">Live Continue Watching Preview</div>
+          <div class="preview-row">
+            <div class="cw-card ${cwCls}" style="cursor:default">
+              <div class="cw-media">
+                ${(sample.background || sample.poster) ? `<img src="${esc(sample.background || sample.poster)}" alt="" />` : ""}
+                <span class="cw-top-tag">From Phone · 12:34</span>
+                <div class="cw-overlay">
+                  <div class="cw-title">${esc(sample.name)}</div>
+                  <div class="cw-sub">Ep 4 · Continue</div>
+                  <div class="prog-track"><span style="width:52%"></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="nuvio-group">
           <div class="nuvio-row">
-            <div><strong>Hero Carousel</strong><div class="muted small">Show the full-bleed featured anime banner on Home</div></div>
+            <div><strong>Hero Carousel</strong><div class="muted small">Full-bleed featured anime banner on Home</div></div>
             <label class="switch"><input type="checkbox" id="layHeroToggle" ${s.heroEnabled !== false ? "checked" : ""} /><span class="slider"></span></label>
           </div>
           <div class="nuvio-row">
-            <div><strong>Hide Poster Labels</strong><div class="muted small">Clean poster-only shelves without titles or years underneath</div></div>
-            <label class="switch"><input type="checkbox" id="layHideLabels" ${s.hideLabels ? "checked" : ""} /><span class="slider"></span></label>
+            <div><strong>Show Catalog Type</strong><div class="muted small">Append type tag (e.g. · ANIME) to shelf titles</div></div>
+            <label class="switch"><input type="checkbox" id="layCatType" ${s.showCatalogType ? "checked" : ""} /><span class="slider"></span></label>
           </div>
           <div class="nuvio-row">
-            <div><strong>Poster Card Style</strong><div class="muted small">Switch between portrait posters and wide 16:9 backdrop cards</div></div>
-            <select id="layPosterStyle" style="width:auto">
-              <option value="portrait" ${s.posterStyle !== "landscape" ? "selected" : ""}>Portrait (2:3)</option>
-              <option value="landscape" ${s.posterStyle === "landscape" ? "selected" : ""}>Landscape (16:9)</option>
-            </select>
+            <div><strong>Continue Watching Style</strong><div class="muted small">Switch between Wide (16:9), Card (4:3), and Poster (2:3)</div></div>
+            <div class="chip-row">
+              ${["wide", "card", "poster"].map((st) => `<button class="chip ${(s.cwStyle || "wide") === st ? "active" : ""}" data-cw-style="${st}">${st[0].toUpperCase() + st.slice(1)}</button>`).join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPosterSettingsPage() {
+    const s = state.settings;
+    const sample = state.catalogSections[0]?.items[0] || { name: "Sample Anime", poster: "", background: "", releaseInfo: "2026", imdbRating: "8.8" };
+    return `
+      <div class="page-pad" style="max-width:860px">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root">←</button>
+          <h1 class="page-title">Poster Cards</h1>
+        </div>
+
+        <div class="live-preview-box">
+          <div class="preview-label">Live Poster Card Preview</div>
+          <div class="preview-row">
+            ${posterCardHtml(sample)}
+          </div>
+        </div>
+
+        <div class="nuvio-group">
+          <div class="nuvio-row">
+            <div><strong>Card Orientation</strong><div class="muted small">Portrait (2:3) or Landscape (16:9 backdrop)</div></div>
+            <div class="chip-row">
+              <button class="chip ${s.posterStyle !== "landscape" ? "active" : ""}" data-poster-style="portrait">Portrait</button>
+              <button class="chip ${s.posterStyle === "landscape" ? "active" : ""}" data-poster-style="landscape">Landscape</button>
+            </div>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Corner Radius</strong><div class="muted small">Classic (6px), Rounded (12px), or Pill (20px)</div></div>
+            <div class="chip-row">
+              ${["classic", "rounded", "pill"].map((r) => `<button class="chip ${(s.posterRadius || "rounded") === r ? "active" : ""}" data-poster-radius="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`).join("")}
+            </div>
+          </div>
+          <div class="nuvio-row" style="flex-direction:column;align-items:stretch">
+            <div class="row-flex" style="justify-content:space-between">
+              <strong>Card Width</strong>
+              <span class="muted small" id="posterWidthVal">${Number(s.posterWidth || 168)}px</span>
+            </div>
+            <div class="range-row">
+              <input type="range" id="posterWidthRange" min="136" max="220" step="4" value="${Number(s.posterWidth || 168)}" />
+            </div>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Card Depth Edge</strong><div class="muted small">Subtle glass rim &amp; shadow depth on posters, episodes &amp; CW</div></div>
+            <label class="switch"><input type="checkbox" id="posterDepthToggle" ${s.cardDepthEnabled !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Hide Poster Labels</strong><div class="muted small">Show artwork only without title or year below</div></div>
+            <label class="switch"><input type="checkbox" id="layHideLabels" ${s.hideLabels ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDetailsSettingsPage() {
+    const s = state.settings;
+    const isList = s.episodeCardStyle === "list";
+    return `
+      <div class="page-pad" style="max-width:860px">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root">←</button>
+          <h1 class="page-title">Details Screen &amp; Fillers</h1>
+        </div>
+
+        <div class="live-preview-box">
+          <div class="preview-label">Live Episode &amp; Filler Badge Preview</div>
+          <div class="episode-grid ${isList ? "ep-list" : ""}" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
+            <div class="ep-card ${isList ? "ep-list-item" : ""}" style="cursor:default">
+              <div class="ep-thumb-wrap">
+                <img class="${s.blurUnwatched ? "blurred" : ""}" src="${esc(state.catalogSections[0]?.items[0]?.background || state.catalogSections[0]?.items[0]?.poster || "")}" alt="" />
+                <span class="ep-num-badge">EP 29</span>
+              </div>
+              <div class="ep-info">
+                <div class="row-flex" style="justify-content:space-between">
+                  <div class="ep-name">Recap / Filler Episode</div>
+                  ${fillerBadgeHtml({ filler: false, recap: true })}
+                </div>
+                <div class="ep-air">Preview badge style &amp; blur</div>
+              </div>
+            </div>
+            <div class="ep-card ${isList ? "ep-list-item" : ""}" style="cursor:default">
+              <div class="ep-thumb-wrap">
+                <img class="${s.blurUnwatched ? "blurred" : ""}" src="${esc(state.catalogSections[0]?.items[1]?.background || state.catalogSections[0]?.items[1]?.poster || "")}" alt="" />
+                <span class="ep-num-badge">EP 30</span>
+              </div>
+              <div class="ep-info">
+                <div class="row-flex" style="justify-content:space-between">
+                  <div class="ep-name">Canon Story Episode</div>
+                  ${fillerBadgeHtml({ filler: false, recap: false })}
+                </div>
+                <div class="ep-air">Canon indicator when "Both" is selected</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nuvio-group">
+          <div class="nuvio-row">
+            <div><strong>Episode Card Style</strong><div class="muted small">Horizontal grid cards or vertical list rows</div></div>
+            <div class="chip-row">
+              <button class="chip ${!isList ? "active" : ""}" data-ep-style="horizontal">Horizontal</button>
+              <button class="chip ${isList ? "active" : ""}" data-ep-style="list">List</button>
+            </div>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Filler Badges</strong><div class="muted small">Choose which episodes show a badge</div></div>
+            <div class="chip-row">
+              <button class="chip ${(s.fillerVisibility || "filler_only") === "filler_only" ? "active" : ""}" data-filler-vis="filler_only">Filler only</button>
+              <button class="chip ${s.fillerVisibility === "both" ? "active" : ""}" data-filler-vis="both">Filler &amp; Canon</button>
+              <button class="chip ${s.fillerVisibility === "hidden" ? "active" : ""}" data-filler-vis="hidden">Off</button>
+            </div>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Filler Badge Style</strong><div class="muted small">Bold Amber pill, Outline, or Compact Dot</div></div>
+            <div class="chip-row">
+              <button class="chip ${(s.fillerBadgeStyle || "amber_pill") === "amber_pill" ? "active" : ""}" data-filler-style="amber_pill">Bold Amber</button>
+              <button class="chip ${s.fillerBadgeStyle === "outline" ? "active" : ""}" data-filler-style="outline">Outline</button>
+              <button class="chip ${s.fillerBadgeStyle === "compact" ? "active" : ""}" data-filler-style="compact">Compact Dot</button>
+            </div>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Include Recap Episodes as Filler</strong><div class="muted small">Count recap episodes (e.g. Black Clover Ep 29) as filler</div></div>
+            <label class="switch"><input type="checkbox" id="detIncludeRecap" ${s.includeRecapAsFiller !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Blur Unwatched Episodes</strong><div class="muted small">Spoiler-free thumbnails until hovered or watched</div></div>
+            <label class="switch"><input type="checkbox" id="detBlurUnwatched" ${s.blurUnwatched ? "checked" : ""} /><span class="slider"></span></label>
           </div>
         </div>
       </div>
@@ -1330,11 +1575,13 @@
     renderDetailsShell(meta, preferredEp, true);
 
     const fetched = await fetchMetaDetails(preview);
+    const fillerMap = await fetchFillerMap(preview.id);
     if (fetched) {
-      meta = { ...preview, ...fetched, videos: fetched.videos || [] };
+      meta = { ...preview, ...fetched, videos: fetched.videos || [], _fillerMap: fillerMap };
       state.activeMeta = meta;
       renderDetailsShell(meta, preferredEp, false);
     } else {
+      meta = { ...meta, _fillerMap: fillerMap };
       state.activeMeta = meta;
       renderDetailsShell(meta, preferredEp, false);
     }
@@ -1347,6 +1594,8 @@
     const seasons = [...new Set(videos.map((v) => v.season ?? 1))].sort((a, b) => a - b);
     if (seasons.length && !seasons.includes(state.activeSeason)) state.activeSeason = seasons[0];
     const seasonVideos = seasons.length ? videos.filter((v) => (v.season ?? 1) === state.activeSeason) : videos;
+    const isList = state.settings.episodeCardStyle === "list";
+    const fillerMap = meta._fillerMap || {};
 
     overlay.innerHTML = `
       <button class="circle-btn detail-back" id="detailCloseBtn" aria-label="Back">←</button>
@@ -1377,20 +1626,25 @@
         <h3 style="margin:0">Episodes ${seasonVideos.length ? `(${seasonVideos.length})` : ""}</h3>
         ${loading ? `<div class="empty-state">Loading episode list…</div>` :
           seasonVideos.length ? `
-            <div class="episode-grid">
+            <div class="episode-grid ${isList ? "ep-list" : ""}">
               ${seasonVideos.map((v, idx) => {
                 const epNum = v.episode ?? v.number ?? (idx + 1);
                 const prog = findProgress(meta.id, epNum);
                 const air = v.released ? new Date(v.released).toLocaleDateString() : "";
+                const cls = fillerMap[epNum] || ((v.filler !== undefined || v.recap !== undefined) ? { filler: Boolean(v.filler), recap: Boolean(v.recap) } : null);
+                const shouldBlur = Boolean(state.settings.blurUnwatched && !prog?.completed);
                 return `
-                  <div class="ep-card" data-ep-idx="${idx}">
+                  <div class="ep-card ${isList ? "ep-list-item" : ""}" data-ep-idx="${idx}">
                     <div class="ep-thumb-wrap">
-                      <img src="${esc(v.thumbnail || bg)}" loading="lazy" alt="" />
+                      <img class="${shouldBlur ? "blurred" : ""}" src="${esc(v.thumbnail || bg)}" loading="lazy" alt="" />
                       <span class="ep-num-badge">EP ${esc(epNum)}</span>
                       ${prog?.completed ? `<span class="ep-watched-badge">✓</span>` : ""}
                     </div>
                     <div class="ep-info">
-                      <div class="ep-name">${esc(v.title || v.name || `Episode ${epNum}`)}</div>
+                      <div class="row-flex" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+                        <div class="ep-name">${esc(v.title || v.name || `Episode ${epNum}`)}</div>
+                        ${fillerBadgeHtml(cls)}
+                      </div>
                       ${air ? `<div class="ep-air">${esc(air)}${prog && !prog.completed ? ` · Resume ${fmtTime(prog.positionMs)}` : ""}</div>` : ""}
                       ${v.overview ? `<div class="ep-overview">${esc(stripHtml(v.overview))}</div>` : ""}
                     </div>
@@ -1557,18 +1811,56 @@
       render(); toast("Disconnected AniList");
     };
 
-    // Layout settings
-    const saveLayoutPatch = async (patch) => {
+    // Layout, Poster Card & Details Screen settings
+    const saveLayoutPatch = async (patch, rerender = true) => {
       Object.assign(state.settings, patch);
+      applyTheme();
       await api("/api/settings", { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
-      toast("Layout updated");
+      if (rerender) render();
     };
     const layHero = $("#layHeroToggle");
-    if (layHero) layHero.onchange = () => saveLayoutPatch({ heroEnabled: layHero.checked });
+    if (layHero) layHero.onchange = () => saveLayoutPatch({ heroEnabled: layHero.checked }, false);
+    const layCatType = $("#layCatType");
+    if (layCatType) layCatType.onchange = () => saveLayoutPatch({ showCatalogType: layCatType.checked }, false);
+    viewport.querySelectorAll("[data-cw-style]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ cwStyle: b.dataset.cwStyle });
+    });
+
     const layHide = $("#layHideLabels");
     if (layHide) layHide.onchange = () => saveLayoutPatch({ hideLabels: layHide.checked });
-    const layStyle = $("#layPosterStyle");
-    if (layStyle) layStyle.onchange = () => saveLayoutPatch({ posterStyle: layStyle.value });
+    const posterDepth = $("#posterDepthToggle");
+    if (posterDepth) posterDepth.onchange = () => saveLayoutPatch({ cardDepthEnabled: posterDepth.checked }, false);
+    viewport.querySelectorAll("[data-poster-style]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ posterStyle: b.dataset.posterStyle });
+    });
+    viewport.querySelectorAll("[data-poster-radius]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ posterRadius: b.dataset.posterRadius });
+    });
+    const pwRange = $("#posterWidthRange");
+    if (pwRange) {
+      pwRange.oninput = () => {
+        const val = Number(pwRange.value);
+        state.settings.posterWidth = val;
+        applyTheme();
+        const lbl = $("#posterWidthVal");
+        if (lbl) lbl.textContent = `${val}px`;
+      };
+      pwRange.onchange = () => saveLayoutPatch({ posterWidth: Number(pwRange.value) }, false);
+    }
+
+    viewport.querySelectorAll("[data-ep-style]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ episodeCardStyle: b.dataset.epStyle });
+    });
+    viewport.querySelectorAll("[data-filler-vis]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ fillerVisibility: b.dataset.fillerVis });
+    });
+    viewport.querySelectorAll("[data-filler-style]").forEach((b) => {
+      b.onclick = () => saveLayoutPatch({ fillerBadgeStyle: b.dataset.fillerStyle });
+    });
+    const detRecap = $("#detIncludeRecap");
+    if (detRecap) detRecap.onchange = () => saveLayoutPatch({ includeRecapAsFiller: detRecap.checked });
+    const detBlur = $("#detBlurUnwatched");
+    if (detBlur) detBlur.onchange = () => saveLayoutPatch({ blurUnwatched: detBlur.checked });
 
     // PC & Video settings
     const pcSave = $("#pcSaveBtn");

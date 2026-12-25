@@ -873,6 +873,177 @@ code {
   color: #f5c518;
 }
 
+/* Section Labels for Grouped Settings (exact mobile feel) */
+.settings-cat-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 6px 6px 0;
+  margin-bottom: -10px;
+}
+
+/* Poster Card Dynamic Customization Variables */
+:root {
+  --poster-radius: 12px;
+  --poster-w: 168px;
+}
+
+.poster-card {
+  flex: 0 0 var(--poster-w);
+}
+
+.poster-frame {
+  border-radius: var(--poster-radius);
+}
+
+.poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
+}
+
+body[data-card-depth="true"] .poster-frame,
+body[data-card-depth="true"] .cw-media,
+body[data-card-depth="true"] .ep-card {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* Continue Watching Styles: wide | card | poster */
+.cw-card.style-wide { flex: 0 0 340px; }
+.cw-card.style-wide .cw-media { aspect-ratio: 16 / 9; }
+.cw-card.style-card { flex: 0 0 260px; }
+.cw-card.style-card .cw-media { aspect-ratio: 4 / 3; }
+.cw-card.style-poster { flex: 0 0 176px; }
+.cw-card.style-poster .cw-media { aspect-ratio: 2 / 3; }
+
+/* Episode Card Styles: horizontal grid vs list */
+.episode-grid.ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ep-card.ep-list-item {
+  flex-direction: row;
+  align-items: center;
+  padding: 10px;
+  gap: 14px;
+}
+
+.ep-card.ep-list-item .ep-thumb-wrap {
+  width: 170px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.ep-card.ep-list-item .ep-info {
+  padding: 4px 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Blur Unwatched Episode Thumbnails */
+.ep-thumb-wrap img.blurred {
+  filter: blur(14px) brightness(0.75);
+  transform: scale(1.08);
+  transition: filter 0.25s ease, transform 0.25s ease;
+}
+
+.ep-card:hover .ep-thumb-wrap img.blurred {
+  filter: blur(0px) brightness(1);
+  transform: scale(1);
+}
+
+/* Anime Filler & Canon Badges (exact 3 mobile styles) */
+.filler-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  line-height: 1.2;
+}
+
+.filler-badge.amber_pill.is-filler {
+  background: #f59e0b;
+  color: #111111;
+}
+.filler-badge.amber_pill.is-canon {
+  background: rgba(34, 211, 124, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(34, 211, 124, 0.35);
+}
+
+.filler-badge.outline.is-filler {
+  background: rgba(15, 15, 18, 0.8);
+  color: #fbbf24;
+  border: 1px solid #f59e0b;
+}
+.filler-badge.outline.is-canon {
+  background: rgba(15, 15, 18, 0.8);
+  color: #6ee7b7;
+  border: 1px solid rgba(34, 211, 124, 0.55);
+}
+
+.filler-badge.compact.is-filler {
+  background: rgba(15, 15, 18, 0.82);
+  color: #fde68a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.filler-badge.compact.is-canon {
+  background: rgba(15, 15, 18, 0.82);
+  color: #d1fae5;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.filler-badge.compact::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.filler-badge.compact.is-filler::before { background: #f59e0b; }
+.filler-badge.compact.is-canon::before { background: #22d37c; }
+
+/* Live Preview Boxes in Settings */
+.live-preview-box {
+  background: var(--bg);
+  border: 1px dashed var(--outline-strong);
+  border-radius: 18px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.preview-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.preview-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.range-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--primary);
+}
+
 .skip-btn:hover .skip-provider {
   background: rgba(0, 0, 0, 0.2);
   color: inherit;
