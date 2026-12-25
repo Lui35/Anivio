@@ -233,13 +233,14 @@ class SharedStateStore:
             "autoSkipOutro": False,
             "autoSkipRecap": False,
             "autoSkipTypes": [],
+            "skipShortcut": "off",
             "showTimelineSegments": True,
             "showNextAtOutro": True,
             "skipIntroEnabled": True,
             "animeSkipEnabled": False,
             "animeSkipClientId": "",
             "introDbApiKey": "",
-            "autoSyncSubs": False,
+            "autoSyncSubs": True,
             "preferredSubLang": "eng",
             "subScale": 1.0,
             "playbackSpeed": 1.0,
@@ -474,6 +475,7 @@ class SharedStateStore:
             "autoSkipOutro",
             "autoSkipRecap",
             "autoSkipTypes",
+            "skipShortcut",
             "showTimelineSegments",
             "showNextAtOutro",
             "skipIntroEnabled",
@@ -959,6 +961,153 @@ def _pick_reference_sub_stream(
     return best_idx, best_label, None
 
 
+def _parse_sub_intervals(text: str) -> list[tuple[float, float]]:
+    """Parse (start, end) dialogue cue intervals in seconds from SRT/VTT/ASS text."""
+    out: list[tuple[float, float]] = []
+
+    def _to_sec_hms(h: str, m: str, s: str, frac: str) -> float:
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(frac.ljust(3, "0")[:3]) / 1000.0
+
+    # SRT / VTT: HH:MM:SS,mmm --> HH:MM:SS,mmm (or MM:SS.mmm --> MM:SS.mmm)
+    for m in re.finditer(
+        r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{2,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{2,3})",
+        text,
+    ):
+        st = _to_sec_hms(m.group(1) or "0", m.group(2), m.group(3), m.group(4))
+        en = _to_sec_hms(m.group(5) or "0", m.group(6), m.group(7), m.group(8))
+        if en > st and st < 36000:
+            out.append((st, min(en, st + 15.0)))
+    if out:
+        out.sort()
+        return out
+
+    # ASS / SSA: Dialogue: 0,0:01:23.45,0:01:26.78,...
+    for m in re.finditer(
+        r"(?m)^Dialogue:\s*\d+,(\d+):(\d{2}):(\d{2})\.(\d{2}),(\d+):(\d{2}):(\d{2})\.(\d{2}),",
+        text,
+    ):
+        st = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4)) / 100.0
+        en = int(m.group(5)) * 3600 + int(m.group(6)) * 60 + int(m.group(7)) + int(m.group(8)) / 100.0
+        if en > st and st < 36000:
+            out.append((st, min(en, st + 15.0)))
+    out.sort()
+    return out
+
+
+def _audio_vad_sync_subtitle(
+    ffmpeg_bin: str,
+    stream_url: str,
+    headers: Optional[dict[str, str]],
+    target_intervals: list[tuple[float, float]],
+    max_shift: float = 45.0,
+    sample_seconds: int = 420,
+    timeout: float = 35.0,
+) -> dict[str, Any]:
+    """Fallback sync using band-passed speech-band audio energy cross-correlation (works with PGS/VobSub videos!)."""
+    if len(target_intervals) < 8:
+        return {"ok": False, "error": "Selected subtitle has too few dialogue intervals."}
+
+    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+    if headers:
+        hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
+        if hdr:
+            cmd.extend(["-headers", hdr])
+    cmd.extend([
+        "-t", str(sample_seconds),
+        "-i", stream_url,
+        "-vn", "-sn",
+        "-ac", "1",
+        "-ar", "8000",
+        "-af", "highpass=f=250,lowpass=f=3400",
+        "-f", "s16le",
+        "-",
+    ])
+    kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(cmd, timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Timed out reading audio track for sync."}
+    except Exception as exc:
+        return {"ok": False, "error": f"Audio extraction error: {exc}"}
+
+    raw_pcm = proc.stdout or b""
+    frame_samples = 800  # 100 ms @ 8 kHz
+    frame_bytes = frame_samples * 2
+    n_frames = len(raw_pcm) // frame_bytes
+    if n_frames < 300:
+        return {"ok": False, "error": "Audio track too short for speech sync."}
+
+    try:
+        import numpy as np  # type: ignore
+
+        pcm = np.frombuffer(raw_pcm[: n_frames * frame_bytes], dtype=np.int16).astype(np.float32)
+        rms = np.sqrt(np.mean(pcm.reshape(n_frames, frame_samples) ** 2, axis=1) + 1e-6)
+        log_e = np.log1p(rms / 50.0)
+        floor = float(np.percentile(log_e, 38))
+        ceil = float(np.percentile(log_e, 95))
+        vad = np.clip((log_e - floor) / max(0.1, ceil - floor), 0.0, 1.0)
+        vad = vad - float(np.mean(vad))
+        vad_std = float(np.std(vad))
+        if vad_std < 1e-4:
+            return {"ok": False, "error": "Audio energy too flat to detect speech."}
+        vad = vad / vad_std
+
+        sub_vec = np.zeros(n_frames, dtype=np.float32)
+        for st, en in target_intervals:
+            i0 = max(0, int(round(st / 0.1)))
+            i1 = min(n_frames, int(round(en / 0.1)))
+            if i1 > i0:
+                sub_vec[i0:i1] = 1.0
+        if float(np.sum(sub_vec)) < 15.0:
+            return {"ok": False, "error": "Selected subtitle has too little dialogue in the first 7 minutes."}
+        sub_vec = sub_vec - float(np.mean(sub_vec))
+        sub_std = float(np.std(sub_vec))
+        if sub_std < 1e-4:
+            return {"ok": False, "error": "Subtitle cue distribution too flat to sync."}
+        sub_vec = sub_vec / sub_std
+
+        # Linear cross-correlation via FFT: corr[k] = sum_i vad[i] * sub[i - k]
+        # Positive lag k means subtitle starts too early -> delay = +k * 0.1s
+        n_fft = 1 << int(math.ceil(math.log2(2 * n_frames)))
+        corr_full = np.fft.irfft(np.fft.rfft(vad, n_fft) * np.conj(np.fft.rfft(sub_vec, n_fft)), n_fft)
+        max_lag = min(int(round(max_shift / 0.1)), n_frames // 3)
+        lags = np.arange(-max_lag, max_lag + 1)
+        idx = (lags + n_fft) % n_fft
+        overlaps = (n_frames - np.abs(lags)).astype(np.float32)
+        scores = corr_full[idx] / np.maximum(1.0, overlaps)
+
+        best_pos = int(np.argmax(scores))
+        best_lag = int(lags[best_pos])
+        best_r = float(scores[best_pos])
+        med = float(np.median(scores))
+        std_s = float(np.std(scores))
+        z_score = (best_r - med) / max(1e-6, std_s)
+
+        if best_r < 0.06 or z_score < 2.8:
+            return {
+                "ok": False,
+                "offsetSec": 0.0,
+                "confidence": round(max(0.0, min(1.0, z_score / 8.0)), 3),
+                "method": "audio",
+                "error": f"Audio speech match was too weak (r={best_r:.2f}, z={z_score:.1f}).",
+            }
+
+        conf = round(max(0.25, min(1.0, (z_score - 2.0) / 5.5)), 3)
+        return {
+            "ok": True,
+            "offsetSec": round(best_lag * 0.1, 2),
+            "confidence": conf,
+            "method": "audio",
+            "refCues": n_frames,
+            "targetCues": len(target_intervals),
+            "trackLabel": "Audio speech match",
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"Audio sync failed: {exc}"}
+
+
 def auto_sync_subtitle_to_stream(
     stream_url: str,
     subtitle_url: str,
@@ -966,7 +1115,7 @@ def auto_sync_subtitle_to_stream(
     sub_stream_index: int = -1,
     timeout: float = 28.0,
 ) -> dict[str, Any]:
-    """Compare an external add-on subtitle against the video's embedded subtitle track using FFmpeg."""
+    """Sync external add-on subtitle via embedded text track first, falling back to audio speech-activity sync."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         return {"ok": False, "error": "FFmpeg not found on this PC."}
@@ -984,64 +1133,55 @@ def auto_sync_subtitle_to_stream(
         return {"ok": False, "error": f"Subtitle download failed: {exc}"}
 
     target_starts = _parse_srt_starts(sub_text)
+    target_intervals = _parse_sub_intervals(sub_text)
     if len(target_starts) < 8:
         return {"ok": False, "error": "Selected subtitle has too few dialogue lines."}
 
-    # 2. Pick the best embedded text-based subtitle track (skip PGS/VobSub image tracks!)
-    picked_idx, track_label, pick_err = _pick_reference_sub_stream(stream_url, headers, sub_stream_index)
-    if picked_idx is None:
-        return {"ok": False, "error": pick_err or "No readable embedded subtitle track found."}
+    # 2. Try embedded text-based subtitle track first (fastest & most precise)
+    picked_idx, track_label, _pick_err = _pick_reference_sub_stream(stream_url, headers, sub_stream_index)
+    if picked_idx is not None:
+        cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+        if headers:
+            hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
+            if hdr:
+                cmd.extend(["-headers", hdr])
+        cmd.extend([
+            "-t", "420",
+            "-i", stream_url,
+            "-map", f"0:s:{picked_idx}",
+            "-f", "srt",
+            "-",
+        ])
+        kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, **kwargs)
+            if proc.returncode == 0 and proc.stdout:
+                ref_text = proc.stdout.decode("utf-8-sig", errors="replace")
+                ref_starts = _parse_srt_starts(ref_text)
+                if len(ref_starts) >= 8:
+                    offset_sec, confidence = _compute_best_offset_sec(ref_starts, target_starts)
+                    if confidence >= 0.25:
+                        return {
+                            "ok": True,
+                            "offsetSec": offset_sec,
+                            "confidence": confidence,
+                            "method": "subtitle",
+                            "refCues": len(ref_starts),
+                            "targetCues": len(target_starts),
+                            "trackLabel": track_label,
+                        }
+        except Exception:
+            pass
 
-    # 3. Extract embedded reference subtitle timings via FFmpeg (first ~7 min is plenty & 2x faster)
-    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
-    if headers:
-        hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)
-        if hdr:
-            cmd.extend(["-headers", hdr])
-    cmd.extend([
-        "-t", "420",
-        "-i", stream_url,
-        "-map", f"0:s:{picked_idx}",
-        "-f", "srt",
-        "-",
-    ])
-    kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        proc = subprocess.run(cmd, timeout=timeout, **kwargs)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "Timed out reading embedded subtitle track."}
-    except Exception as exc:
-        return {"ok": False, "error": f"FFmpeg error: {exc}"}
-
-    if proc.returncode != 0 or not proc.stdout:
-        return {"ok": False, "error": "Video has no readable embedded subtitle track to sync against."}
-
-    ref_text = proc.stdout.decode("utf-8-sig", errors="replace")
-    ref_starts = _parse_srt_starts(ref_text)
-    if len(ref_starts) < 8:
-        return {"ok": False, "error": f"Embedded track ({track_label or picked_idx}) has too few dialogue cues."}
-
-    offset_sec, confidence = _compute_best_offset_sec(ref_starts, target_starts)
-    if confidence < 0.25:
-        return {
-            "ok": False,
-            "offsetSec": 0.0,
-            "confidence": confidence,
-            "trackLabel": track_label,
-            "error": "Could not find a confident timing match.",
-        }
-
-    # In MPV, positive sub-delay displays subtitles LATER; shifting target by offset means delay = offset_sec
-    return {
-        "ok": True,
-        "offsetSec": offset_sec,
-        "confidence": confidence,
-        "refCues": len(ref_starts),
-        "targetCues": len(target_starts),
-        "trackLabel": track_label,
-    }
+    # 3. Fallback: Audio Speech-Activity (VAD) cross-correlation — works even with PGS/VobSub bitmap subs!
+    return _audio_vad_sync_subtitle(
+        ffmpeg_bin=ffmpeg_bin,
+        stream_url=stream_url,
+        headers=headers,
+        target_intervals=target_intervals,
+    )
 
 
 def guess_static_content_type(path: Path) -> str:

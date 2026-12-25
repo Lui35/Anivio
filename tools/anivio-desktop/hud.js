@@ -9,11 +9,12 @@
   let initCfg = {
     skipIntervals: [],
     externalSubs: [],
-    autoSyncSubs: false,
+    autoSyncSubs: true,
     autoSkipIntro: false,
     autoSkipOutro: false,
     autoSkipRecap: false,
     autoSkipTypes: [],
+    skipShortcut: "off",
     showTimelineSegments: true,
     showNextAtOutro: true,
     nextEpisodeInfo: null,
@@ -44,6 +45,7 @@
   let lastSubModalSig = "";
   let lastAudioSig = "";
   let subBusy = false;
+  let activeSkipSeg = null;
   const autoSkipped = new Set();
 
   function esc(s) {
@@ -251,8 +253,9 @@
       currentSubDelay = res.offsetSec;
       $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
       const pct = Math.round((res.confidence || 0) * 100);
-      const trackNote = res.trackLabel ? ` · ${res.trackLabel}` : "";
-      setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match${trackNote})`);
+      const via = res.method === "audio" ? " via audio" : "";
+      const trackNote = res.trackLabel && res.method !== "audio" ? ` · ${res.trackLabel}` : "";
+      setSyncMsg(`✓ Auto synced${via} (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match${trackNote})`);
     } else {
       syncState = "failed";
       syncErrorMsg = res?.error || "Could not find a confident match.";
@@ -392,7 +395,7 @@
 
         const res = await cmd("addExternalSub", {
           url: sub.url, title: sub.label, lang: sub.lang || "eng",
-          autoSync: Boolean(initCfg.autoSyncSubs),
+          autoSync: initCfg.autoSyncSubs !== false,
         });
         subBusy = false;
 
@@ -407,7 +410,8 @@
           currentSubDelay = res.offsetSec;
           $("#subDelayVal").textContent = `${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(1)}s`;
           const pct = Math.round((res.confidence || 0) * 100);
-          setSyncMsg(`✓ Auto synced (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match)`);
+          const via = res.method === "audio" ? " via audio" : "";
+          setSyncMsg(`✓ Auto synced${via} (${currentSubDelay >= 0 ? "+" : ""}${currentSubDelay.toFixed(2)}s · ${pct}% match)`);
         } else if (res.skippedAutoSync) {
           syncState = "off";
           setSyncMsg("Loaded · Auto-sync is off — click Auto Sync or enable in Settings", "muted");
@@ -495,7 +499,9 @@
 
     const cur = st.position || 0, dur = st.duration || 0;
     const active = (initCfg.skipIntervals || []).find((iv) => cur >= iv.start && cur < iv.end - 1);
+    activeSkipSeg = active || null;
     const skipBtn = $("#skipBtn");
+    const keyHint = $("#skipKeyHint");
     const nextCard = $("#nextEpCard");
     const isOutroActive = active && ["outro", "mixed-ed", "movie-credits"].includes(String(active.type).toLowerCase());
     if (active) {
@@ -508,6 +514,11 @@
       $("#skipLbl").textContent = skipLabelFor(active.type);
       $("#skipDot").className = `skip-dot ${String(active.type || "intro").toLowerCase()}`;
       $("#skipProv").textContent = active.provider || "";
+      const sc = String(initCfg.skipShortcut || "off").toLowerCase();
+      if (sc === "space") { keyHint.textContent = "Space"; keyHint.classList.remove("hidden"); }
+      else if (sc === "f") { keyHint.textContent = "F"; keyHint.classList.remove("hidden"); }
+      else if (sc === "both") { keyHint.textContent = "Space / F"; keyHint.classList.remove("hidden"); }
+      else { keyHint.classList.add("hidden"); }
       skipBtn.onclick = () => cmd("seek", { seconds: active.end });
       skipBtn.classList.remove("hidden");
     } else {
@@ -620,16 +631,24 @@
   document.addEventListener("keydown", (e) => {
     if (["SELECT", "INPUT"].includes(e.target.tagName)) return;
     wake();
+    const scMode = String(initCfg.skipShortcut || "off").toLowerCase();
+    const canSkipWithSpace = activeSkipSeg && (scMode === "space" || scMode === "both");
+    const canSkipWithF = activeSkipSeg && (scMode === "f" || scMode === "both");
     if (e.key === "Escape") {
       if (subsOpen) setSubsOpen(false);
       else if (audioOpen) setAudioOpen(false);
       else cmd("close");
     } else if (e.key === "F11") { e.preventDefault(); cmd("toggleFullscreen"); }
-    else if (e.key === " ") { e.preventDefault(); cmd("togglePause"); }
-    else if (e.key === "ArrowRight") cmd("seekBy", { seconds: 10 });
+    else if (e.key === " ") {
+      e.preventDefault();
+      if (canSkipWithSpace) cmd("seek", { seconds: activeSkipSeg.end });
+      else cmd("togglePause");
+    } else if (e.key === "ArrowRight") cmd("seekBy", { seconds: 10 });
     else if (e.key === "ArrowLeft") cmd("seekBy", { seconds: -10 });
-    else if (e.key.toLowerCase() === "f") cmd("toggleFullscreen");
-    else if (e.key.toLowerCase() === "m") cmd("toggleMute");
+    else if (e.key.toLowerCase() === "f") {
+      if (canSkipWithF) cmd("seek", { seconds: activeSkipSeg.end });
+      else cmd("toggleFullscreen");
+    } else if (e.key.toLowerCase() === "m") cmd("toggleMute");
     else if (e.key.toLowerCase() === "c") setSubsOpen(!subsOpen);
     else if (e.key.toLowerCase() === "n" && initCfg.hasNext) cmd("nextEpisode");
   });

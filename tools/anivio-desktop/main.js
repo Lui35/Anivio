@@ -604,7 +604,9 @@ async function openEmbeddedPlayer(payload) {
     `--log-file=${MPV_LOG_PATH}`,
     "--sub-auto=fuzzy",
     "--sub-codepage=auto",
-    `--slang=${payload.preferredSubLang || "eng"},eng,en,ara,ar`,
+    ...(String(payload.preferredSubLang || "eng").toLowerCase() === "off"
+      ? ["--sid=no"]
+      : [`--slang=${payload.preferredSubLang || "eng"},eng,en,ara,ar`]),
     `--alang=${(payload.preferredAudio || ["jpn", "ja", "eng"]).join(",")}`,
     `--speed=${Number(payload.playbackSpeed || 1)}`,
   ];
@@ -703,6 +705,7 @@ async function openEmbeddedPlayer(payload) {
     autoSkipOutro: Boolean(payload.autoSkipOutro),
     autoSkipRecap: Boolean(payload.autoSkipRecap),
     autoSkipTypes: payload.autoSkipTypes || [],
+    skipShortcut: payload.skipShortcut || "off",
     showTimelineSegments: payload.showTimelineSegments !== false,
     showNextAtOutro: payload.showNextAtOutro !== false,
     nextEpisodeInfo: payload.nextEpisodeInfo || null,
@@ -906,6 +909,7 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
             synced: true,
             offsetSec: res.offsetSec,
             confidence: res.confidence,
+            method: res.method || "subtitle",
             refCues: res.refCues,
             targetCues: res.targetCues,
             trackLabel: res.trackLabel || "",

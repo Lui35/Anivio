@@ -41,10 +41,13 @@
       anime4kResolution: "P2160",
       anime4kEnabled: true,
       preferredAudio: ["jpn", "ja", "eng"],
+      preferredSubLang: "eng",
+      autoSyncSubs: true,
       autoSkipIntro: false,
       autoSkipOutro: false,
       autoSkipRecap: false,
       autoSkipTypes: [],
+      skipShortcut: "off",
       showTimelineSegments: true,
       showNextAtOutro: true,
       playbackSpeed: 1,
@@ -893,6 +896,10 @@
           const data = await proxyJson(url);
           for (const s of data?.subtitles || []) {
             if (!s?.url || seenUrls.has(s.url)) continue;
+            // Skip SubMaker's non-subtitle utility link ("Sub Toolbox") so it doesn't show up as a fake language
+            const sidLow = String(s.id || "").toLowerCase();
+            const langLow = String(s.lang || "").toLowerCase();
+            if (sidLow === "sub_toolbox" || langLow === "sub toolbox" || String(s.url).includes("/sub-toolbox/")) continue;
             seenUrls.add(s.url);
             const addonName = addon.name || manifest.name || "Addon";
             const rawLang = s.lang || "und";
@@ -973,6 +980,7 @@
         autoSkipOutro: Boolean(state.settings.autoSkipOutro),
         autoSkipRecap: Boolean(state.settings.autoSkipRecap),
         autoSkipTypes: state.settings.autoSkipTypes || [],
+        skipShortcut: state.settings.skipShortcut || "off",
         showTimelineSegments: state.settings.showTimelineSegments !== false,
         showNextAtOutro: state.settings.showNextAtOutro !== false,
         nextEpisodeInfo,
@@ -1817,13 +1825,52 @@
             </div>
           </div>
           <div class="nuvio-row">
-            <div><strong>Auto Sync Subtitle</strong><div class="muted small">Compare add-on subtitles against embedded track timing via FFmpeg</div></div>
-            <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs ? "checked" : ""} /><span class="slider"></span></label>
+            <div><strong>Skip Segment Key</strong><div class="muted small">Shortcut to skip Intro / Recap / Outro when the skip button is visible</div></div>
+            <select id="vidSkipShortcut" style="width:auto">
+              ${[
+                ["off", "Off"],
+                ["space", "Space"],
+                ["f", "F"],
+                ["both", "Space or F"],
+              ].map(([code, lbl]) => `<option value="${code}" ${(s.skipShortcut || "off") === code ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
           </div>
           <div class="nuvio-row">
-            <div><strong>Preferred Subtitle Language</strong><div class="muted small">Prioritize add-on subtitles matching this language</div></div>
+            <div><strong>Auto Sync Subtitle</strong><div class="muted small">Aligns add-on subtitles via embedded text track or audio speech matching</div></div>
+            <label class="switch"><input type="checkbox" id="vidAutoSyncSubs" ${s.autoSyncSubs !== false ? "checked" : ""} /><span class="slider"></span></label>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Default Audio Language</strong><div class="muted small">Preferred audio track selected automatically when playing</div></div>
+            <select id="vidPrefAudioLang" style="width:auto">
+              ${[
+                ["jpn", "Japanese"],
+                ["eng", "English"],
+                ["ara", "Arabic"],
+                ["spa", "Spanish"],
+                ["fra", "French"],
+                ["deu", "German"],
+                ["kor", "Korean"],
+                ["zho", "Chinese"],
+              ].map(([code, lbl]) => `<option value="${code}" ${(Array.isArray(s.preferredAudio) ? s.preferredAudio[0] : "jpn") === code ? "selected" : ""}>${lbl}</option>`).join("")}
+            </select>
+          </div>
+          <div class="nuvio-row">
+            <div><strong>Default Subtitle Language</strong><div class="muted small">Selected automatically in player and prioritized for add-on subtitles</div></div>
             <select id="vidPrefSubLang" style="width:auto">
-              ${[["eng", "English"], ["ara", "Arabic"], ["jpn", "Japanese"], ["spa", "Spanish"], ["fre", "French"], ["ger", "German"]].map(([code, lbl]) => `<option value="${code}" ${(s.preferredSubLang || "eng") === code ? "selected" : ""}>${lbl}</option>`).join("")}
+              ${[
+                ["eng", "English"],
+                ["ara", "Arabic"],
+                ["jpn", "Japanese"],
+                ["spa", "Spanish"],
+                ["fre", "French"],
+                ["ger", "German"],
+                ["por", "Portuguese"],
+                ["ita", "Italian"],
+                ["rus", "Russian"],
+                ["kor", "Korean"],
+                ["tur", "Turkish"],
+                ["off", "Off"],
+              ].map(([code, lbl]) => `<option value="${code}" ${(s.preferredSubLang || "eng") === code ? "selected" : ""}>${lbl}</option>`).join("")}
             </select>
           </div>
         </div>
@@ -2240,7 +2287,34 @@
       };
     });
 
-    // PC & Video settings
+    // PC & Video settings (instant-save quick toggles/dropdowns + explicit save button)
+    const buildPrefAudioList = (code) => {
+      const map = {
+        jpn: ["jpn", "ja", "eng"],
+        eng: ["eng", "en", "jpn"],
+        ara: ["ara", "ar", "jpn", "eng"],
+        spa: ["spa", "es", "jpn", "eng"],
+        fra: ["fra", "fr", "jpn", "eng"],
+        deu: ["deu", "de", "jpn", "eng"],
+        kor: ["kor", "ko", "jpn", "eng"],
+        zho: ["zho", "zh", "jpn", "eng"],
+      };
+      return map[code] || [code, "jpn", "eng"];
+    };
+    const saveVideoPatch = async (patch, msg) => {
+      Object.assign(state.settings, patch);
+      const saved = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) }).catch(() => null);
+      if (saved) Object.assign(state.settings, saved);
+      if (msg) toast(msg);
+    };
+    const bindInstant = (sel, fn) => { const el = $(sel); if (el) el.onchange = fn; };
+    bindInstant("#vidShowSegments", () => saveVideoPatch({ showTimelineSegments: $("#vidShowSegments").checked }));
+    bindInstant("#vidNextOutro", () => saveVideoPatch({ showNextAtOutro: $("#vidNextOutro").checked }));
+    bindInstant("#vidAutoSyncSubs", () => saveVideoPatch({ autoSyncSubs: $("#vidAutoSyncSubs").checked }));
+    bindInstant("#vidSkipShortcut", () => saveVideoPatch({ skipShortcut: $("#vidSkipShortcut").value }, "Skip shortcut updated!"));
+    bindInstant("#vidPrefAudioLang", () => saveVideoPatch({ preferredAudio: buildPrefAudioList($("#vidPrefAudioLang").value) }, "Default audio updated!"));
+    bindInstant("#vidPrefSubLang", () => saveVideoPatch({ preferredSubLang: $("#vidPrefSubLang").value }, "Default subtitles updated!"));
+
     const pcSave = $("#pcSaveBtn");
     if (pcSave) pcSave.onclick = async () => {
       const patch = {
@@ -2250,16 +2324,16 @@
         handoffTarget: $("#pcHandoff").value,
         showTimelineSegments: $("#vidShowSegments").checked,
         showNextAtOutro: $("#vidNextOutro").checked,
+        skipShortcut: $("#vidSkipShortcut").value,
         autoSyncSubs: $("#vidAutoSyncSubs").checked,
+        preferredAudio: buildPrefAudioList($("#vidPrefAudioLang").value),
         preferredSubLang: $("#vidPrefSubLang").value,
         playbackSpeed: Number($("#vidSpeed").value || 1),
         introDbApiKey: ($("#skipIntroDbKey").value || "").trim(),
         animeSkipClientId: ($("#skipAnimeSkipId").value || "").trim(),
       };
-      const saved = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) });
-      Object.assign(state.settings, saved);
+      await saveVideoPatch(patch, "Video & Skip preferences saved!");
       updateHeader();
-      toast("Video & Skip preferences saved!");
     };
 
     // Appearance
