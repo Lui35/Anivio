@@ -68,11 +68,11 @@ final class SubtitlePlaybackTests: XCTestCase {
         attachScreenshot(window, name: "ios-rounded")
         settings.setSubtitleStyle(style: makeStyle(font: fontId, radius: 16, outline: false))
         try await until { Double(bridge.getProperty(name: "sub-outline-size")) == 0 }
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         attachScreenshot(window, name: "ios-custom-font")
         settings.setSubtitleStyle(style: makeStyle(font: "mono", radius: 0))
         try await until { Double(bridge.getProperty(name: "sub-outline-size")) == 2 }
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         attachScreenshot(window, name: "ios-square")
         bridge.setSubtitleDelayMs(delayMs: 5_000)
         try await until { bridge.getProperty(name: "sub-text").isEmpty }
@@ -289,6 +289,18 @@ final class PlayerInterruptionTests: XCTestCase {
         layer.observeNextPresentedDrawable { _ in resumed.fulfill() }
         await fulfillment(of: [resumed], timeout: 4)
 
+        // A longer transient overlay pauses the clock. Returning leaves playback paused,
+        // and pressing Play must restore inline frames without loading the file again.
+        center.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
+        bridge.play()
+        let resumedAfterPause = expectation(description: "Inline rendering resumes after inactive pause")
+        layer.observeNextPresentedDrawable { _ in resumedAfterPause.fulfill() }
+        await fulfillment(of: [resumedAfterPause], timeout: 4)
+
         func interrupt(_ type: AVAudioSession.InterruptionType, resume: Bool = false) {
             center.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
                         userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue,
@@ -305,8 +317,13 @@ final class PlayerInterruptionTests: XCTestCase {
 
         bridge.pause()
         center.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try await Task.sleep(nanoseconds: 800_000_000)
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertFalse(layer.nuvioPiPConsumesVideo)
         XCTAssertEqual(bridge.getProperty(name: "pause"), "yes")
+        bridge.play()
+        let resumedAfterUserPause = expectation(description: "Inline rendering resumes after a user pause and overlay")
+        layer.observeNextPresentedDrawable { _ in resumedAfterUserPause.fulfill() }
+        await fulfillment(of: [resumedAfterUserPause], timeout: 4)
     }
 }
