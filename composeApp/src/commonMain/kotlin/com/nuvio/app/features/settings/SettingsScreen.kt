@@ -819,6 +819,9 @@ private fun MobileSettingsScreen(
                     isTablet = false,
                     uiState = pcCompanionUiState,
                 )
+                SettingsPage.BackupTransfer -> backupTransferSettingsContent(
+                    isTablet = false,
+                )
             }
         }
     }
@@ -1241,6 +1244,9 @@ private fun TabletSettingsScreen(
                     SettingsPage.PcCompanion -> pcCompanionSettingsContent(
                         isTablet = true,
                         uiState = pcCompanionUiState,
+                    )
+                    SettingsPage.BackupTransfer -> backupTransferSettingsContent(
+                        isTablet = true,
                     )
                 }
             }

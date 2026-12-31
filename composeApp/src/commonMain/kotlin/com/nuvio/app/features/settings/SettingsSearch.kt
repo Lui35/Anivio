@@ -287,6 +287,36 @@ internal fun settingsSearchEntries(
         title = notificationsPage,
         description = stringResource(Res.string.compose_settings_root_notifications_description),
     )
+    val backupTransferTitle = stringResource(Res.string.settings_page_backup_transfer)
+    val backupFullSection = stringResource(Res.string.backup_section_full)
+    val backupAddonsSection = stringResource(Res.string.backup_section_addons)
+    addPage(
+        page = SettingsPage.BackupTransfer,
+        key = "backup-transfer",
+        title = backupTransferTitle,
+        description = stringResource(Res.string.settings_root_backup_transfer_description),
+    )
+    addPlaybackRows(
+        addRow = ::addRow,
+        pageLabel = backupTransferTitle,
+        section = backupFullSection,
+        page = SettingsPage.BackupTransfer,
+        rows = listOf(
+            PlaybackSearchRow("backup-everything", stringResource(Res.string.backup_full_export), stringResource(Res.string.backup_full_description)),
+            PlaybackSearchRow("import-everything", stringResource(Res.string.backup_full_import), stringResource(Res.string.backup_full_import_hint)),
+            PlaybackSearchRow("backup-include-secrets", stringResource(Res.string.backup_include_secrets_title), stringResource(Res.string.backup_include_secrets_description)),
+        ),
+    )
+    addPlaybackRows(
+        addRow = ::addRow,
+        pageLabel = backupTransferTitle,
+        section = backupAddonsSection,
+        page = SettingsPage.BackupTransfer,
+        rows = listOf(
+            PlaybackSearchRow("backup-export-addons", stringResource(Res.string.backup_addons_export), stringResource(Res.string.backup_addons_description)),
+            PlaybackSearchRow("backup-import-addons", stringResource(Res.string.backup_addons_import), stringResource(Res.string.addons_bundle_paste_hint)),
+        ),
+    )
     if (supportersContributorsPageEnabled) {
         addPage(
             page = SettingsPage.SupportersContributors,

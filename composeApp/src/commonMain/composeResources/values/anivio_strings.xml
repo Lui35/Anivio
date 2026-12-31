@@ -62,4 +62,20 @@
     <string name="addons_bundle_mode_replace">Replace all</string>
     <string name="addons_bundle_empty_export">No add-ons installed to export yet.</string>
     <string name="addons_bundle_exported_count">Copied %1$d add-ons to clipboard.</string>
+    <string name="settings_page_backup_transfer">Backup &amp; Transfer</string>
+    <string name="settings_root_backup_transfer_description">Backup or restore all settings and add-ons, or add-ons only.</string>
+    <string name="backup_section_full">FULL BACKUP</string>
+    <string name="backup_full_description">Back up or restore all add-ons, theme, AMOLED, Anime Mode, Anime4K preset, IntroDB/Anime-Skip keys, and AniList setup in one string.</string>
+    <string name="backup_full_export">Backup Everything</string>
+    <string name="backup_full_import">Import Everything</string>
+    <string name="backup_full_import_title">Import Everything</string>
+    <string name="backup_full_import_hint">Paste anivio-backup://v1:… or JSON</string>
+    <string name="backup_full_copied">Copied full backup to clipboard.</string>
+    <string name="backup_include_secrets_title">Include API keys &amp; AniList token</string>
+    <string name="backup_include_secrets_description">Includes IntroDB API key, Anime-Skip Client ID, and AniList token. Keep this string private.</string>
+    <string name="backup_section_addons">ADD-ONS ONLY</string>
+    <string name="backup_addons_description">Export or import only your installed add-ons without changing theme, keys, or other settings.</string>
+    <string name="backup_addons_export">Export Add-ons Only</string>
+    <string name="backup_addons_import">Import Add-ons Only</string>
+    <string name="backup_addons_import_title">Import Add-ons Only</string>
 </resources>
