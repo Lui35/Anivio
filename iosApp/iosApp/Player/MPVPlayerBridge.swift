@@ -319,6 +319,8 @@ final class MPVPlayerViewController: UIViewController {
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
     private var inlineRecoveryGeneration: UInt?
+    private var inactivePauseWorkItem: DispatchWorkItem?
+    private var needsInlineRecoveryOnPlay = false
     private var nextVideoProbe: TimeInterval = 0
     private var resumeAfterInterruption = false
     private var resumeAfterBackground = false
@@ -667,23 +669,37 @@ final class MPVPlayerViewController: UIViewController {
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
-    // Notification Center and Control Center can cover the app without a background
-    // transition. Use MPV's existing Metal bypass without changing the playback clock.
+    // Notification Center and Control Center can leave the app inactive without backgrounding it.
+    // Delay the pause briefly so a real background transition can still start automatic PiP.
     @objc private func resignActive() {
         guard mpv != nil, !keepsPlaybackInBackground, !metalLayer.nuvioPiPConsumesVideo else { return }
         inlineRecoveryGeneration = nil
         suspendedInlineVideo = true
+        needsInlineRecoveryOnPlay = true
         metalLayer.nuvioPiPConsumesVideo = true
+        inactivePauseWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.suspendedInlineVideo, self.mpv != nil,
+                  !self.keepsPlaybackInBackground else { return }
+            self.inactivePauseWorkItem = nil
+            self.pausePlayback()
+        }
+        inactivePauseWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
     }
 
     @objc private func becomeActive() {
+        inactivePauseWorkItem?.cancel()
+        inactivePauseWorkItem = nil
         // Scene activation can precede or follow UIApplication activation.
         pictureInPictureController?.becameActive()
-        guard suspendedInlineVideo else { return }
-        suspendedInlineVideo = false
-        guard mpv != nil, !keepsPlaybackInBackground else { return }
-        metalLayer.nuvioPiPConsumesVideo = false
-        recoverInlineVideo()
+        if suspendedInlineVideo {
+            suspendedInlineVideo = false
+            if mpv != nil && !keepsPlaybackInBackground {
+                metalLayer.nuvioPiPConsumesVideo = false
+            }
+        }
+        if needsInlineRecoveryOnPlay && !getFlag("pause") { recoverInlineVideo() }
     }
 
     func recoverInlineVideo() {
@@ -694,6 +710,7 @@ final class MPVPlayerViewController: UIViewController {
         // A decoder can survive the interruption without presenting another frame.
         // Recover only the video track, leaving audio, subtitles and timing intact.
         guard isFileLoaded, !getFlag("pause"), !getFlag("eof-reached") else { return }
+        needsInlineRecoveryOnPlay = false
         observeInlinePlayback(checkSecondFrame: true)
     }
 
@@ -742,9 +759,12 @@ final class MPVPlayerViewController: UIViewController {
 
     @objc private func enterBackground() {
         // The background/PiP handoff now owns the Metal bypass.
+        inactivePauseWorkItem?.cancel()
+        inactivePauseWorkItem = nil
         suspendedInlineVideo = false
         guard mpv != nil else { return }
         if pictureInPictureController?.enteredBackground() == true { return }
+        needsInlineRecoveryOnPlay = true
         let wasPlaying = isFileLoaded && !getFlag("pause") && !getFlag("eof-reached")
         pauseBackgroundPlayback()
         resumeAfterBackground = wasPlaying
@@ -793,6 +813,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        inactivePauseWorkItem?.cancel()
+        inactivePauseWorkItem = nil
+        needsInlineRecoveryOnPlay = false
         resumeAfterBackground = false
         resumeAfterInterruption = false
         backgroundVideoTrack = nil
@@ -885,6 +908,9 @@ final class MPVPlayerViewController: UIViewController {
         setFlag("pause", false)
         isPlayerPlaying = true
         syncNowPlayingPlaybackState(isPlaying: true)
+        if needsInlineRecoveryOnPlay && UIApplication.shared.applicationState == .active {
+            recoverInlineVideo()
+        }
     }
 
     func pausePlayback() {
@@ -1212,6 +1238,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func destroyPlayer() {
+        inactivePauseWorkItem?.cancel()
+        inactivePauseWorkItem = nil
         pictureInPictureController?.invalidate()
         pictureInPictureController = nil
         NotificationCenter.default.removeObserver(self)
