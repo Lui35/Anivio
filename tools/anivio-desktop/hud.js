@@ -14,7 +14,7 @@
     autoSkipOutro: false,
     autoSkipRecap: false,
     autoSkipTypes: [],
-    skipShortcut: "off",
+    playerShortcuts: window.playerShortcuts.bindings({}),
     showTimelineSegments: true,
     showNextAtOutro: true,
     nextEpisodeInfo: null,
@@ -45,7 +45,6 @@
   let lastSubModalSig = "";
   let lastAudioSig = "";
   let subBusy = false;
-  let activeSkipSeg = null;
   const autoSkipped = new Set();
 
   function esc(s) {
@@ -80,14 +79,15 @@
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
   }
 
+  function hideControls() {
+    clearTimeout(hideTimer);
+    hud.classList.add("idle");
+  }
+
   function wake() {
     hud.classList.remove("idle");
     clearTimeout(hideTimer);
-    if (!lastState.paused && !subsOpen && !audioOpen) {
-      hideTimer = setTimeout(() => {
-        if (!lastState.paused && !subsOpen && !audioOpen) hud.classList.add("idle");
-      }, 2600);
-    }
+    if (!subsOpen && !audioOpen) hideTimer = setTimeout(hideControls, 2600);
   }
 
   function setSyncMsg(msg, tone = "") {
@@ -439,8 +439,35 @@
     trkBtn.disabled = subBusy;
   }
 
+  function updateNextEpisode(ne) {
+    initCfg.hasNext = Boolean(ne);
+    $("#nextBtn").classList.toggle("hidden", !ne);
+    if (!ne) {
+      $("#nextEpCard").classList.add("hidden");
+      return;
+    }
+    $("#necThumb").src = ne.thumbnail || "";
+    $("#necEpBadge").textContent = `EP ${ne.episode || ""}`;
+    $("#necTitle").textContent = ne.title || `Episode ${ne.episode || ""}`;
+    const fTag = $("#necFillerTag");
+    fTag.textContent = ne.isRecap && !ne.isFiller ? "Recap" : "Filler";
+    fTag.classList.toggle("hidden", !ne.isFiller && !ne.isRecap);
+  }
+
+  window.anivioHud.onEpisodeData(data => {
+    Object.assign(initCfg, data);
+    if ("nextEpisodeInfo" in data) updateNextEpisode(data.nextEpisodeInfo);
+    if (data.externalSubs) {
+      lastSubModalSig = "";
+      if (subsOpen) renderSubsModal();
+    }
+  });
+
   window.anivioHud.onInit((cfg) => {
+    window.playerShortcuts.hideIndicator();
     initCfg = { ...initCfg, ...cfg };
+    initCfg.playerShortcuts = window.playerShortcuts.bindings(cfg);
+    window.playerShortcuts.applyHints(initCfg.playerShortcuts, "hud");
     autoSkipped.clear();
     nextCardDismissed = false;
     selectedExternalUrl = null;
@@ -457,19 +484,15 @@
     setSyncMsg("");
     $("#hudTitle").textContent = cfg.title || "Anivio";
     $("#hudSub").textContent = cfg.subtitle || "";
-    const ne = cfg.nextEpisodeInfo;
-    if (ne) {
-      $("#necThumb").src = ne.thumbnail || "";
-      $("#necEpBadge").textContent = `EP ${ne.episode || ""}`;
-      $("#necTitle").textContent = ne.title || `Episode ${ne.episode || ""}`;
-      const fTag = $("#necFillerTag");
-      if (ne.isFiller || ne.isRecap) {
-        fTag.textContent = ne.isRecap && !ne.isFiller ? "Recap" : "Filler";
-        fTag.classList.remove("hidden");
-      } else {
-        fTag.classList.add("hidden");
-      }
-    }
+    updateNextEpisode(cfg.nextEpisodeInfo);
+    $("#necPlayBtn").disabled = false;
+    $("#necPlayBtn").textContent = "▶ Play Next";
+    $("#nextBtn").disabled = false;
+    $("#skipBtn").classList.add("hidden");
+    $("#skipLayer").replaceChildren();
+    $("#playedBar").style.width = "0%";
+    $("#scrubber").value = 0;
+    dragging = false;
     $("#nextEpCard").classList.add("hidden");
     const sp = Number(cfg.playbackSpeed || 1);
     speedIdx = Math.max(0, SPEEDS.indexOf(sp));
@@ -477,7 +500,6 @@
     if (typeof cfg.volume === "number") $("#volRange").value = String(cfg.volume);
     if (cfg.subStyle) syncStyleControls(cfg.subStyle);
     $("#subDelayVal").textContent = "0.0s";
-    $("#nextBtn").classList.toggle("hidden", !cfg.hasNext);
     renderA4kPill();
     wake();
   });
@@ -509,10 +531,12 @@
   });
 
   window.anivioHud.onState((st) => {
+    const playbackChanged = st.paused !== lastState.paused;
     lastState = st;
+    if (playbackChanged && document.hasFocus()) wake();
     $("#bufferWrap").classList.toggle("hidden", !st.buffering);
     $("#playPauseIcon").src = st.paused ? "icons/ic_player_play.svg" : "icons/ic_player_pause.svg";
-    if (typeof st.volume === "number" && document.activeElement !== $("#volRange")) {
+    if (typeof st.volume === "number" && !$("#volRange").matches(":active")) {
       $("#volRange").value = String(st.volume);
     }
     if (typeof st.subDelay === "number") {
@@ -534,9 +558,7 @@
 
     const cur = st.position || 0, dur = st.duration || 0;
     const active = (initCfg.skipIntervals || []).find((iv) => cur >= iv.start && cur < iv.end - 1);
-    activeSkipSeg = active || null;
     const skipBtn = $("#skipBtn");
-    const keyHint = $("#skipKeyHint");
     const nextCard = $("#nextEpCard");
     const isOutroActive = active && ["outro", "mixed-ed", "movie-credits"].includes(String(active.type).toLowerCase());
     if (active) {
@@ -549,11 +571,6 @@
       $("#skipLbl").textContent = skipLabelFor(active.type);
       $("#skipDot").className = `skip-dot ${String(active.type || "intro").toLowerCase()}`;
       $("#skipProv").textContent = active.provider || "";
-      const sc = String(initCfg.skipShortcut || "off").toLowerCase();
-      if (sc === "space") { keyHint.textContent = "Space"; keyHint.classList.remove("hidden"); }
-      else if (sc === "f") { keyHint.textContent = "F"; keyHint.classList.remove("hidden"); }
-      else if (sc === "both") { keyHint.textContent = "Space / F"; keyHint.classList.remove("hidden"); }
-      else { keyHint.classList.add("hidden"); }
       skipBtn.onclick = () => cmd("seek", { seconds: active.end });
       skipBtn.classList.remove("hidden");
     } else {
@@ -569,6 +586,15 @@
   });
 
   // Listeners
+  window.addEventListener("blur", () => {
+    window.playerShortcuts.hideIndicator();
+    dragging = false;
+    if (audioOpen) setAudioOpen(false);
+    if (subsOpen) setSubsOpen(false);
+    hideControls();
+    hud.classList.add("inactive");
+  });
+  window.addEventListener("focus", () => hud.classList.remove("inactive"));
   hud.addEventListener("mousemove", wake);
   hud.addEventListener("mousedown", (e) => {
     wake();
@@ -587,9 +613,15 @@
   $("#volRange").oninput = (e) => cmd("setVolume", { volume: Number(e.target.value) });
   $("#fsBtn").onclick = () => cmd("toggleFullscreen");
   $("#timeTxt").onclick = () => { showRemaining = !showRemaining; };
-  $("#watchedBtn").onclick = () => cmd("markWatched");
-  $("#nextBtn").onclick = () => cmd("nextEpisode");
-  $("#necPlayBtn").onclick = () => cmd("nextEpisode");
+  function requestNextEpisode() {
+    if (!initCfg.hasNext || $("#necPlayBtn").disabled) return;
+    $("#necPlayBtn").disabled = true;
+    $("#nextBtn").disabled = true;
+    $("#necPlayBtn").textContent = "Finding source…";
+    cmd("nextEpisode");
+  }
+  $("#nextBtn").onclick = requestNextEpisode;
+  $("#necPlayBtn").onclick = requestNextEpisode;
   $("#necCloseBtn").onclick = () => { nextCardDismissed = true; $("#nextEpCard").classList.add("hidden"); };
   $("#a4kToggleBtn").onclick = () => {
     const next = !Boolean(initCfg.anime4kEnabled);
@@ -664,27 +696,18 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (["SELECT", "INPUT"].includes(e.target.tagName)) return;
-    wake();
-    const scMode = String(initCfg.skipShortcut || "off").toLowerCase();
-    const canSkipWithSpace = activeSkipSeg && (scMode === "space" || scMode === "both");
-    const canSkipWithF = activeSkipSeg && (scMode === "f" || scMode === "both");
     if (e.key === "Escape") {
       if (subsOpen) setSubsOpen(false);
       else if (audioOpen) setAudioOpen(false);
       else cmd("close");
-    } else if (e.key === "F11") { e.preventDefault(); cmd("toggleFullscreen"); }
-    else if (e.key === " ") {
-      e.preventDefault();
-      if (canSkipWithSpace) cmd("seek", { seconds: activeSkipSeg.end });
-      else cmd("togglePause");
-    } else if (e.key === "ArrowRight") cmd("seekBy", { seconds: 10 });
-    else if (e.key === "ArrowLeft") cmd("seekBy", { seconds: -10 });
-    else if (e.key.toLowerCase() === "f") {
-      if (canSkipWithF) cmd("seek", { seconds: activeSkipSeg.end });
-      else cmd("toggleFullscreen");
-    } else if (e.key.toLowerCase() === "m") cmd("toggleMute");
-    else if (e.key.toLowerCase() === "c") setSubsOpen(!subsOpen);
-    else if (e.key.toLowerCase() === "n" && initCfg.hasNext) cmd("nextEpisode");
+      return;
+    }
+    if (subsOpen || audioOpen) return;
+    const compact = window.playerShortcuts.handle(
+      e, initCfg.playerShortcuts, "hud", delta => cmd("setVolume", { delta }).then(result => result.volume),
+      !lastState.paused
+    );
+    if (compact) hideControls();
+    else if (e.defaultPrevented) wake();
   });
 })();

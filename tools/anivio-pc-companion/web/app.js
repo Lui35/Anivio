@@ -73,6 +73,7 @@
       showCatalogType: false,
       hideLabels: false,
       episodeCardStyle: "horizontal",
+      episodeOrder: "asc",
       fillerVisibility: "filler_only",
       fillerBadgeStyle: "amber_pill",
       includeRecapAsFiller: true,
@@ -83,6 +84,7 @@
     addons: [],
     addonBundle: "",
     manifests: new Map(),
+    manifestsReady: null,
     catalogSections: [], // { key, title, addonName, manifestUrl, type, catalogId, items }
     catalogsLoading: false,
     heroItems: [],
@@ -153,8 +155,8 @@
     return data;
   }
 
-  async function proxyJson(url) {
-    const res = await fetch(`/api/proxy?url=${encodeURIComponent(url)}`);
+  async function proxyJson(url, signal) {
+    const res = await fetch(`/api/proxy?url=${encodeURIComponent(url)}`, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
@@ -203,8 +205,7 @@
   }
 
   // --- Add-ons & REAL Stremio Catalogs (mirrors Anivio mobile HomeRepository) ---
-  async function loadAddonsAndCatalogs() {
-    state.catalogsLoading = true;
+  async function loadAddonManifests() {
     const data = await api("/api/addons");
     state.addons = data.addons || [];
     state.addonBundle = data.bundle || "";
@@ -215,13 +216,19 @@
       state.addons.map(async (addon) => {
         if (!addon.enabled) return;
         try {
-          const manifest = await proxyJson(addon.url);
+          const manifest = await proxyJson(addon.url, AbortSignal.timeout(10000));
           state.manifests.set(addon.url, manifest);
         } catch {
           state.manifests.set(addon.url, { _error: true, name: addon.name || addon.url });
         }
       })
     );
+  }
+
+  async function loadAddonsAndCatalogs() {
+    state.catalogsLoading = true;
+    state.manifestsReady = loadAddonManifests();
+    await state.manifestsReady;
 
     // Build catalog definitions from enabled add-ons (exact match to HomeCatalogDefinitions.kt)
     const defs = [];
@@ -299,7 +306,7 @@
     };
   }
 
-  async function fetchMetaDetails(preview) {
+  async function fetchMetaDetails(preview, signal) {
     const type = preview.type || "anime";
     const id = preview.id;
     if (!id) return null;
@@ -326,7 +333,7 @@
     for (const url of candidates) {
       const metaUrl = `${addonBase(url)}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json${addonQuery(url)}`;
       try {
-        const json = await proxyJson(metaUrl);
+        const json = await proxyJson(metaUrl, signal);
         if (json?.meta) return json.meta;
       } catch {}
     }
@@ -390,11 +397,14 @@
 
   async function saveAniListProgress(mediaId, progress, status = null) {
     if (!state.settings.anilistToken || !mediaId) return;
+    const show = showProgress({ id: `anilist:${mediaId}`, anilistId: mediaId });
+    if (show.entry?.status === "COMPLETED" || Number(show.entry?.progress || 0) >= progress || show.completed?.episode > progress) return;
     try {
       const vars = { mediaId: Number(mediaId), progress: Number(progress) };
       if (status) vars.status = status;
       await anilistQuery(`mutation($mediaId: Int, $progress: Int, $status: MediaListStatus) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) { id progress status } }`, vars, true);
       await loadAniListLibrary();
+      refreshWatchingViews();
       toast(`Synced to AniList · Ep ${progress}`);
     } catch (e) {
       toast(`AniList sync failed: ${e.message}`);
@@ -442,54 +452,72 @@
   }
 
   // --- Stream Fetching ---
-  async function openStreamsForEpisode(meta, video, epNum) {
-    state.streamsContext = { meta, video, epNumber: epNum };
-    $("#streamsTitle").textContent = `${meta.name} · Ep ${epNum}`;
-    $("#streamsSubtitle").textContent = video?.title || video?.name || "";
-    $("#streamsBody").innerHTML = `<div class="empty-state">Searching your add-ons for streams…</div>`;
-    $("#streamsModal").classList.remove("hidden");
-
+  function searchStreams(meta, video, epNum) {
     const type = meta.type || "anime";
     const idCandidates = [];
-    if (video?.id) idCandidates.push({ type, id: video.id });
-    if (meta.id) idCandidates.push({ type, id: video?.id || `${meta.id}:${epNum}` });
+    if (video?.id && video.id !== meta.id) idCandidates.push({ type, id: video.id });
+    if (meta.id) idCandidates.push({ type, id: meta.type === "movie" ? meta.id : `${meta.id}:${epNum}` });
     if (meta.id?.startsWith("kitsu:") && epNum) {
       idCandidates.push({ type: "series", id: `${meta.id}:${epNum}` });
       idCandidates.push({ type: "anime", id: `${meta.id}:${epNum}` });
     }
     const uniqueCands = idCandidates.filter((c, i, arr) => arr.findIndex((x) => x.type === c.type && x.id === c.id) === i);
 
-    const results = [];
-    await Promise.all(
-      state.addons.filter((a) => a.enabled).map(async (addon) => {
-        const manifest = state.manifests.get(addon.url);
-        if (!manifest || manifest._error) return;
-        const streamRes = parseResources(manifest).find((r) => r.name === "stream");
-        if (!streamRes) return;
-        const match = uniqueCands.find((c) => {
-          const tOk = !streamRes.types.length || streamRes.types.includes(c.type);
-          const pOk = !streamRes.idPrefixes.length || streamRes.idPrefixes.some((p) => c.id.startsWith(p));
-          return tOk && pOk;
-        });
-        if (!match) return;
-        const url = `${addonBase(addon.url)}/stream/${encodeURIComponent(match.type)}/${encodeURIComponent(match.id)}.json${addonQuery(addon.url)}`;
-        try {
-          const json = await proxyJson(url);
-          for (const s of json.streams || []) {
-            if (!s.url) continue;
-            results.push({
-              addonName: addon.name || manifest.name || "Addon",
-              name: s.name || addon.name || "Stream",
-              title: s.title || s.description || s.name || "Stream",
-              url: s.url,
-              headers: s.behaviorHints?.proxyHeaders?.request || {},
-            });
-          }
-        } catch {}
-      })
-    );
+    return state.addons.filter((a) => a.enabled).map(async (addon) => {
+      const manifest = state.manifests.get(addon.url);
+      if (!manifest || manifest._error) return [];
+      const streamRes = parseResources(manifest).find((r) => r.name === "stream");
+      if (!streamRes) return [];
+      const match = uniqueCands.find((c) => {
+        const tOk = !streamRes.types.length || streamRes.types.includes(c.type);
+        const pOk = !streamRes.idPrefixes.length || streamRes.idPrefixes.some((p) => c.id.startsWith(p));
+        return tOk && pOk;
+      });
+      if (!match) return [];
+      const url = `${addonBase(addon.url)}/stream/${encodeURIComponent(match.type)}/${encodeURIComponent(match.id)}.json${addonQuery(addon.url)}`;
+      try {
+        const json = await proxyJson(url, AbortSignal.timeout(10000));
+        return (json.streams || []).filter(s => s.url).map(s => ({
+          addonUrl: addon.url,
+          addonName: addon.name || manifest.name || "Addon",
+          bingeGroup: String(s.behaviorHints?.bingeGroup || "").trim(),
+          name: s.name || addon.name || "Stream",
+          title: s.title || s.description || s.name || "Stream",
+          url: s.url,
+          headers: s.behaviorHints?.proxyHeaders?.request || {},
+        }));
+      } catch { return []; }
+    });
+  }
 
+  function closeStreams() {
+    state.streamsContext = null;
+    $("#streamsModal").classList.add("hidden");
+  }
+
+  function showStreamSearch(meta, video, epNum) {
+    const context = { meta, video, epNumber: epNum };
+    state.streamsContext = context;
+    $("#streamsTitle").textContent = `${meta.name} · Ep ${epNum}`;
+    $("#streamsSubtitle").textContent = video?.title || video?.name || "";
+    $("#streamsBody").innerHTML = `<div class="empty-state">Searching your add-ons for streams…</div>`;
+    $("#streamsModal").classList.remove("hidden");
+    return context;
+  }
+
+  async function openStreamsForEpisode(meta, video, epNum, requests = searchStreams(meta, video, epNum)) {
+    const context = showStreamSearch(meta, video, epNum);
     const body = $("#streamsBody");
+    const results = [];
+    await Promise.all(requests.map(async request => {
+      const streams = await request;
+      if (state.streamsContext !== context || !streams.length) return;
+      if (!results.length) body.replaceChildren();
+      const offset = results.length;
+      results.push(...streams);
+      appendStreams(body, results, offset, meta, video, epNum);
+    }));
+    if (state.streamsContext !== context) return;
     if (!results.length) {
       body.innerHTML = `
         <div class="empty-state">
@@ -500,54 +528,55 @@
       `;
       const btn = $("#jumpToAddonsFromStreams");
       if (btn) btn.onclick = () => {
-        $("#streamsModal").classList.add("hidden");
+        closeStreams();
         $("#detailsOverlay").classList.add("hidden");
         state.view = "settings";
         state.settingsSubPage = "addons";
         render();
       };
-      return;
     }
+  }
 
-    const prog = findProgress(meta.id, epNum);
+  function appendStreams(body, results, offset, meta, video, epNum) {
+    const prog = episodeProgress(showProgress(meta), epNum, video?.season);
     const startSec = prog && !prog.completed ? prog.positionMs / 1000 : 0;
 
-    body.innerHTML = results.map((s, idx) => `
+    const batch = document.createElement("div");
+    batch.className = "stack";
+    batch.innerHTML = results.slice(offset).map((s, i) => `
       <div class="stream-item">
         <div class="badge" style="align-self:flex-start">${esc(s.addonName)}</div>
         <div class="stream-desc">${esc(s.title)}</div>
         <div class="stream-btns">
-          <button class="btn-primary btn-sm" data-stream-a4k="${idx}">▶ Play (Anime4K)</button>
-          <button class="btn-outline btn-sm" data-stream-direct="${idx}">Direct Web</button>
-          <button class="btn-outline btn-sm" data-stream-mpv="${idx}">MPV + Anime4K</button>
+          <button class="btn-primary btn-sm" data-stream-a4k="${offset + i}">▶ Play (Anime4K)</button>
+          <button class="btn-outline btn-sm" data-stream-direct="${offset + i}">Direct Web</button>
+          <button class="btn-outline btn-sm" data-stream-mpv="${offset + i}">MPV + Anime4K</button>
         </div>
       </div>
     `).join("");
 
-    body.querySelectorAll("[data-stream-a4k]").forEach((b) => {
-      b.onclick = () => { $("#streamsModal").classList.add("hidden"); startWebPlayer(results[b.dataset.streamA4k], meta, video, epNum, startSec, true); };
+    batch.querySelectorAll("[data-stream-a4k]").forEach((b) => {
+      b.onclick = () => { closeStreams(); startWebPlayer(results[b.dataset.streamA4k], meta, video, epNum, startSec, true); };
     });
-    body.querySelectorAll("[data-stream-direct]").forEach((b) => {
-      b.onclick = () => { $("#streamsModal").classList.add("hidden"); startWebPlayer(results[b.dataset.streamDirect], meta, video, epNum, startSec, false); };
+    batch.querySelectorAll("[data-stream-direct]").forEach((b) => {
+      b.onclick = () => { closeStreams(); startWebPlayer(results[b.dataset.streamDirect], meta, video, epNum, startSec, false); };
     });
-    body.querySelectorAll("[data-stream-mpv]").forEach((b) => {
-      b.onclick = () => { $("#streamsModal").classList.add("hidden"); launchMpv(results[b.dataset.streamMpv], meta, video, epNum, startSec); };
+    batch.querySelectorAll("[data-stream-mpv]").forEach((b) => {
+      b.onclick = () => { closeStreams(); launchMpv(results[b.dataset.streamMpv], meta, video, epNum, startSec); };
     });
+    body.append(batch);
   }
 
-  function mediaKeyFor(parentId, ep) {
-    return `${parentId}|e${ep || 1}`;
-  }
-
-  function findProgress(parentId, ep) {
-    return state.progressItems.find((p) => p.mediaKey === mediaKeyFor(parentId, ep));
+  function mediaKeyFor(parentId, ep, season = 1) {
+    const seasonKey = Number(season ?? 1) === 1 ? "" : `|s${season}`;
+    return `${parentId}${seasonKey}|e${ep || 1}`;
   }
 
   // --- Anime ID Mapping + Real Filler Classification (mirrors AnimeFillerRepository.kt) ---
   const mappingCache = new Map();
   const fillerCache = new Map();
 
-  async function resolveAnimeMappings(parentId) {
+  async function resolveAnimeMappings(parentId, signal) {
     if (!parentId) return {};
     if (mappingCache.has(parentId)) return mappingCache.get(parentId);
     const provider = String(parentId).split(":")[0].toLowerCase();
@@ -558,9 +587,9 @@
     if (provider === "anilist") out.anilist_id = Number(rawId);
     if (provider === "kitsu") out.kitsu_id = Number(rawId);
     try {
-      const mapping = await proxyJson(`https://api.ani.zip/mappings?${provider}_id=${encodeURIComponent(rawId)}`);
+      const mapping = await proxyJson(`https://api.ani.zip/mappings?${provider}_id=${encodeURIComponent(rawId)}`, signal);
       Object.assign(out, mapping?.mappings || {});
-    } catch {}
+    } catch { return out; }
     mappingCache.set(parentId, out);
     return out;
   }
@@ -575,31 +604,179 @@
     }) || null;
   }
 
-  function findProgressForMeta(meta, epNum) {
-    const targetEp = Number(epNum);
-    const idSet = new Set([
-      meta?.id,
-      meta?.anilistId ? `anilist:${meta.anilistId}` : null,
-      meta?._mappings?.anilist_id ? `anilist:${meta._mappings.anilist_id}` : null,
-      meta?._mappings?.mal_id ? `mal:${meta._mappings.mal_id}` : null,
-      meta?._mappings?.kitsu_id ? `kitsu:${meta._mappings.kitsu_id}` : null,
-    ].filter(Boolean));
-    const alId = Number(meta?.anilistId || meta?._mappings?.anilist_id || 0);
-    const normTitle = String(meta?.name || "").trim().toLowerCase();
+  function progressMeta(p) {
+    return {
+      id: p.parentMetaId || p.mediaKey?.split("|")[0] || (p.anilistId && `anilist:${p.anilistId}`),
+      anilistId: p.anilistId,
+      name: p.title,
+      type: p.parentMetaType || "anime",
+      poster: p.poster,
+      background: p.background || p.poster,
+      episodes: p.totalEpisodes,
+    };
+  }
 
-    let best = null;
-    for (const p of state.progressItems || []) {
-      const pEp = Number(p.episode || 0);
-      if (pEp && pEp !== targetEp) continue;
-      const keyMatch = [...idSet].some((id) => p.mediaKey === mediaKeyFor(id, targetEp));
-      const parentMatch = p.parentMetaId && idSet.has(p.parentMetaId) && pEp === targetEp;
-      const alMatch = alId > 0 && Number(p.anilistId || 0) === alId && pEp === targetEp;
-      const titleMatch = normTitle && p.title && String(p.title).trim().toLowerCase() === normTitle && pEp === targetEp;
-      if (keyMatch || parentMatch || alMatch || titleMatch) {
-        if (!best || (p.updatedAtMs || 0) > (best.updatedAtMs || 0)) best = p;
+  function episodeProgress(show, ep, season = 1) {
+    return show.episodes.get(mediaKeyFor("", ep, season ?? 1));
+  }
+
+  function compareEpisodes(a, b) {
+    return Number(a.season ?? 1) - Number(b.season ?? 1) || Number(a.episode) - Number(b.episode);
+  }
+
+  function showProgress(meta) {
+    const maps = meta._mappings || {};
+    const ids = new Set([meta.id, maps.kitsu_id && `kitsu:${maps.kitsu_id}`,
+      maps.mal_id && `mal:${maps.mal_id}`, maps.anilist_id && `anilist:${maps.anilist_id}`].filter(Boolean));
+    const title = meta.name?.trim().toLowerCase();
+    const linked = state.progressItems.find(p => ids.has(p.parentMetaId || p.mediaKey?.split("|")[0]) && p.anilistId);
+    const entry = findAniListEntry({ ...meta, anilistId: meta.anilistId || maps.anilist_id || linked?.anilistId });
+    const anilistId = Number(meta.anilistId || maps.anilist_id || entry?.media?.id || linked?.anilistId || 0);
+    if (anilistId) ids.add(`anilist:${anilistId}`);
+    const episodes = new Map();
+    for (const p of state.progressItems) {
+      const parent = p.parentMetaId || p.mediaKey?.split("|")[0];
+      if (anilistId && p.anilistId && Number(p.anilistId) !== anilistId) continue;
+      const sameTitle = title && p.title?.trim().toLowerCase() === title;
+      if (!ids.has(parent) && !(anilistId && Number(p.anilistId) === anilistId) && !sameTitle) continue;
+      if (!p.completed && !p.positionMs && p.source !== "pc-manual") continue;
+      const key = mediaKeyFor("", p.episode, p.season ?? 1);
+      const existing = episodes.get(key);
+      if (!existing || existing.updatedAtMs < p.updatedAtMs) episodes.set(key, p);
+      const newest = episodes.get(key);
+      if (newest.source !== "pc-manual" && (existing?.completed || p.completed)) {
+        episodes.set(key, { ...newest, completed: true });
       }
     }
-    return best;
+
+    // A replay of an earlier episode must never lower the furthest watched episode.
+    let synced = Number(entry?.progress || 0);
+    // A local unwatch can override the last episode in a synced count.
+    while (synced > 0) {
+      const p = episodes.get(mediaKeyFor("", synced));
+      if (p?.source !== "pc-manual" || p.completed) break;
+      synced--;
+    }
+    let completed = synced ? { season: 1, episode: synced, updatedAtMs: Number(entry.updatedAt || 0) * 1000 } : null;
+    let resume = null;
+    for (const p of episodes.values()) {
+      if (p.completed && (!completed || compareEpisodes(p, completed) >= 0)) completed = p;
+      if (!p.completed && p.positionMs > 0 && (!resume || p.updatedAtMs > resume.updatedAtMs)) resume = p;
+    }
+    if (resume && completed && compareEpisodes(resume, completed) <= 0) resume = null;
+    const total = Number(entry?.media?.episodes || meta.episodes || meta.videos?.length || 0);
+    const finished = (entry?.status === "COMPLETED" && synced === Number(entry.progress)) ||
+      (total > 0 && completed?.episode >= total);
+    return { episodes, entry, anilistId, synced, completed, resume, total, finished };
+  }
+
+  function preferredEpisode(meta, show) {
+    if (show.finished) return null;
+    if (show.resume) return { ...show.resume, kind: "resume" };
+    if (meta.type === "movie") return null;
+    if (!show.completed) return show.entry?.status === "CURRENT" ? { kind: "upnext", episode: 1, season: 1 } : null;
+    const { episode, season, videoId } = show.completed;
+    const next = nextEpisodeFor(meta, { id: videoId, season }, Number(episode));
+    return next && { kind: "upnext", episode: next.info.episode, season: next.video.season ?? season ?? 1, video: next.video };
+  }
+
+  function isEpisodeWatched(show, ep, season = 1) {
+    const local = episodeProgress(show, ep, season);
+    if (local?.source === "pc-manual") return local.completed;
+    return Boolean(local?.completed || (season === 1 && ep <= show.synced));
+  }
+
+  function refreshWatchingViews() {
+    if (state.view === "home" || state.view === "library") render();
+    if (state.activeMeta && !$("#detailsOverlay").classList.contains("hidden") && !$("#detailPlayBtn")?.disabled) {
+      renderDetailsShell(state.activeMeta);
+    }
+  }
+
+  function storeProgress(entries) {
+    const byKey = new Map(state.progressItems.map(p => [p.mediaKey, p]));
+    let changed = false;
+    for (const entry of entries) {
+      const existing = byKey.get(entry.mediaKey);
+      if (existing && existing.updatedAtMs >= entry.updatedAtMs) continue;
+      byKey.set(entry.mediaKey, entry);
+      changed = true;
+    }
+    if (!changed) return false;
+    state.progressItems = [...byKey.values()].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    return true;
+  }
+
+  function episodeMark(meta, show, video, watched, updatedAtMs) {
+    const { season, episode } = video;
+    const previous = episodeProgress(show, episode, season);
+    return {
+      mediaKey: previous?.mediaKey || mediaKeyFor(meta.id, episode, season),
+      parentMetaId: previous?.parentMetaId || meta.id,
+      parentMetaType: meta.type,
+      anilistId: show.anilistId || null,
+      videoId: video.id, season, episode,
+      title: meta.name, episodeTitle: video.title || video.name || "",
+      poster: meta.background || meta.poster || "",
+      totalEpisodes: show.total,
+      source: "pc-manual",
+      completed: watched,
+      positionMs: watched ? previous?.positionMs || 0 : 0,
+      durationMs: previous?.durationMs || 0,
+      updatedAtMs,
+    };
+  }
+
+  async function markEpisodes(meta, videos, watched) {
+    const show = showProgress(meta);
+    const timestamp = Date.now();
+    const items = videos.map(video => episodeMark(meta, show, video, watched, timestamp));
+    const bulk = items.length > 1;
+    try {
+      const response = await api(bulk ? "/api/progress/watched" : "/api/progress", {
+        method: "POST", body: JSON.stringify(bulk ? { items } : items[0]),
+      });
+      const saved = bulk ? response.items : [response.entry];
+      if (storeProgress(saved)) refreshWatchingViews();
+      const last = videos[videos.length - 1];
+      toast(bulk ? `Marked ${saved.length} episodes as watched` : `Episode ${last.episode} marked as ${watched ? "watched" : "unwatched"}`);
+      if (watched && last.season === 1 && (bulk || last.episode === show.synced + 1)) {
+        await saveAniListProgress(show.anilistId, last.episode, last.episode === show.total ? "COMPLETED" : "CURRENT");
+      }
+    } catch (err) {
+      toast(`Could not save episode status: ${err.message}`);
+    }
+  }
+
+  function openEpisodeMenu(event, meta, video) {
+    event.preventDefault();
+    const menu = $("#episodeMenu");
+    const action = $("#episodeWatchAction");
+    const previousAction = $("#episodePreviousAction");
+    const rect = event.currentTarget.getBoundingClientRect();
+    const show = showProgress(meta);
+    const watched = isEpisodeWatched(show, video.episode, video.season);
+    const previous = orderedEpisodes(meta).filter(v =>
+      compareEpisodes(v, video) < 0 && v.available !== false &&
+      !(v.released && Date.parse(v.released) > Date.now()) &&
+      !isEpisodeWatched(show, v.episode, v.season)
+    );
+    action.textContent = watched ? "Mark as unwatched" : "Mark as watched";
+    action.onclick = () => {
+      menu.hidePopover();
+      markEpisodes(meta, [video], !watched);
+    };
+    previousAction.hidden = previous.length === 0;
+    previousAction.onclick = () => {
+      menu.hidePopover();
+      markEpisodes(meta, previous, true);
+    };
+    menu.showPopover();
+    const x = event.clientX || rect.left;
+    const y = event.clientY || rect.top;
+    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+    action.focus({ preventScroll: true });
   }
 
   async function fetchFillerMap(parentId, preloadedMappings = null) {
@@ -843,8 +1020,12 @@
           anime4kEnabled: Boolean(state.settings.anime4kEnabled),
           preferredAudio: state.settings.preferredAudio,
           meta: {
-            mediaKey: mediaKeyFor(meta.id, epNum),
+            mediaKey: mediaKeyFor(meta.id, epNum, video?.season),
             parentMetaId: meta.id,
+            parentMetaType: meta.type,
+            season: video?.season,
+            videoId: video?.id,
+            totalEpisodes: meta.videos?.length || meta.episodes,
             anilistId: meta.anilistId || null,
             title: meta.name,
             poster: meta.background || meta.poster || "",
@@ -951,46 +1132,132 @@
     return out;
   }
 
-  async function startWebPlayer(stream, meta, video, epNum, startSeconds = 0, useAnime4k = state.settings.anime4kEnabled) {
+  let desktopEpisode = null;
+  let desktopSessionId = 0;
+
+  function orderedEpisodes(meta) {
+    return (meta.videos || []).map((v, index) => ({
+      ...v, season: Number(v.season ?? 1), episode: Number(v.episode ?? v.number ?? index + 1),
+    })).sort(compareEpisodes);
+  }
+
+  function nextEpisodeFor(meta, video, epNum) {
+    if (meta.type === "movie") return null;
+    const videos = orderedEpisodes(meta);
+    const current = videos.find(v => video?.id && v.id === video.id)
+      || { season: Number(video?.season ?? 1), episode: epNum };
+    const next = videos.find(v => v.season > 0 && compareEpisodes(v, current) > 0);
+    if (!next && (videos.length || (meta.episodes && epNum >= meta.episodes))) return null;
+    if (next?.available === false || (next?.released && Date.parse(next.released) > Date.now())) return null;
+    const episode = next?.episode ?? epNum + 1;
+    const cls = meta._fillerMap?.[episode];
+    return {
+      video: next || { episode, season: video?.season },
+      info: {
+        episode,
+        title: next?.title || next?.name || `Episode ${episode}`,
+        thumbnail: next?.thumbnail || meta.background || meta.poster || "",
+        isFiller: Boolean(cls?.filler),
+        isRecap: Boolean(cls?.recap),
+      },
+    };
+  }
+
+  function matchingSource(stream, choices) {
+    if (stream.bingeGroup) return choices.find(s => s.bingeGroup === stream.bingeGroup);
+    const sameAddon = choices.filter(s => stream.addonUrl
+      ? s.addonUrl === stream.addonUrl
+      : stream.addonName && s.addonName === stream.addonName);
+    return sameAddon.find(s => s.name === stream.name) || sameAddon[0];
+  }
+
+  async function updateDesktopMetadata(current) {
+    const { meta, video, epNum, sessionId } = current;
+    const send = data => {
+      if (current === desktopEpisode) window.anivioDesktop.updateEpisode(sessionId, data);
+    };
+    // Resume and phone handoff can arrive without the episode list.
+    if (!meta.videos?.length && meta.id && meta.type !== "movie") {
+      current.details = fetchMetaDetails(meta).then(details => {
+        if (!details?.videos?.length) return;
+        Object.assign(meta, { videos: details.videos, type: details.type || meta.type });
+        send({ nextEpisodeInfo: nextEpisodeFor(meta, video, epNum)?.info || null, totalEpisodes: meta.videos.length });
+      });
+    }
+    if (!meta._mappings && meta.id) {
+      const maps = await resolveAnimeMappings(meta.id).catch(() => ({}));
+      meta._mappings = maps;
+      meta.anilistId ||= maps?.anilist_id;
+      meta.malId ||= maps?.mal_id;
+      send({ anilistId: meta.anilistId });
+    }
+    if (current !== desktopEpisode) return;
+    fetchSkipIntervals(meta, video, epNum).then(skipIntervals => send({ skipIntervals })).catch(() => {});
+    fetchAddonSubtitles(meta, video, epNum).then(externalSubs => send({ externalSubs })).catch(() => {});
+  }
+
+  function firstMatchingStream(requests, source) {
+    return Promise.any(requests.map(async request => {
+      const choices = await request;
+      const selected = source ? matchingSource(source, choices) : choices[0];
+      if (!selected) throw new Error("No matching source");
+      return selected;
+    })).catch(() => null);
+  }
+
+  async function prepareNextEpisode(current) {
+    const { meta, stream, video, epNum } = current;
+    await current.details;
+    const next = nextEpisodeFor(meta, video, epNum);
+    if (!next || current !== desktopEpisode) return null;
+    const requests = searchStreams(meta, next.video, next.info.episode);
+    // Start as soon as a compatible provider replies, even if other add-ons are slow.
+    const match = await firstMatchingStream(requests, stream);
+    return { ...next, requests, match };
+  }
+
+  async function playNextDesktopEpisode(current) {
+    if (current.switching) return;
+    current.switching = true;
+    const next = await (current.preload ||= prepareNextEpisode(current));
+    if (current !== desktopEpisode) return;
+    if (next?.match) {
+      const result = await startWebPlayer(next.match, current.meta, next.video, next.info.episode, 0, current.useAnime4k, current)
+        .catch(() => null);
+      if (result?.ok || desktopEpisode !== current) return;
+    }
+    // Return to the picker only if the source is missing or MPV could not open it.
+    await window.anivioDesktop.closePlayer(current.sessionId);
+    if (desktopEpisode && desktopEpisode !== current) return;
+    if (next) openStreamsForEpisode(current.meta, next.video, next.info.episode, next.requests);
+    else toast("No next episode available.");
+  }
+
+  async function startWebPlayer(stream, meta, video, epNum, startSeconds = 0, useAnime4k = state.settings.anime4kEnabled, previous = null) {
+    const streamSource = { addonName: stream.addonName, name: stream.name, bingeGroup: stream.bingeGroup };
     // Inside Anivio Desktop, always use embedded lossless MPV with live Anime4K, subs & AutoSync HUD!
     if (window.anivioDesktop?.isDesktop) {
-      if (!meta._mappings && meta?.id) {
-        const maps = await resolveAnimeMappings(meta.id).catch(() => ({}));
-        meta = { ...meta, _mappings: maps, anilistId: meta.anilistId || maps?.anilist_id || null, malId: meta.malId || maps?.mal_id || null };
-      }
-      const [skipIntervals, externalSubs] = await Promise.all([
-        fetchSkipIntervals(meta, video, epNum, 0).catch(() => []),
-        fetchAddonSubtitles(meta, video, epNum).catch(() => []),
-      ]);
-      const videos = Array.isArray(meta.videos) ? meta.videos : [];
-      const totalEps = videos.length || meta.episodes || 0;
-      const nextVid = videos.find((v) => Number(v.episode ?? v.number) === epNum + 1) || null;
-      const nextCls = meta._fillerMap?.[epNum + 1] || null;
-      const nextEpisodeInfo = nextVid ? {
-        episode: epNum + 1,
-        title: nextVid.title || nextVid.name || `Episode ${epNum + 1}`,
-        thumbnail: nextVid.thumbnail || meta.background || meta.poster || "",
-        isFiller: Boolean(nextCls?.filler),
-        isRecap: Boolean(nextCls?.recap),
-      } : (totalEps === 0 || epNum < totalEps ? {
-        episode: epNum + 1,
-        title: `Episode ${epNum + 1}`,
-        thumbnail: meta.background || meta.poster || "",
-        isFiller: false,
-        isRecap: false,
-      } : null);
-      await window.anivioDesktop.play({
+      epNum = Number(epNum);
+      const sessionId = ++desktopSessionId;
+      const nextEpisodeInfo = nextEpisodeFor(meta, video, epNum)?.info || null;
+      const result = await window.anivioDesktop.play({
+        sessionId,
+        replaceSession: previous?.sessionId,
         streamUrl: stream.url,
         headers: stream.headers || {},
         title: meta.name || "Anivio",
         subtitle: `Episode ${epNum}${video?.title ? " · " + video.title : ""}`,
-        mediaKey: mediaKeyFor(meta.id, epNum),
+        mediaKey: mediaKeyFor(meta.id, epNum, video?.season),
         parentMetaId: meta.id,
+        parentMetaType: meta.type,
+        videoId: video?.id,
+        season: video?.season,
+        streamSource,
         anilistId: meta.anilistId || null,
         poster: meta.background || meta.poster || "",
         episode: epNum,
         episodeTitle: video?.title || video?.name || "",
-        totalEpisodes: totalEps,
+        totalEpisodes: meta.videos?.length || meta.episodes || 0,
         startSeconds: Number(startSeconds || 0),
         preset: state.settings.anime4kPreset || "ULTRA",
         anime4kEnabled: Boolean(useAnime4k),
@@ -1000,23 +1267,26 @@
         subScale: Number(state.settings.subScale || 1),
         subStyle: state.settings.subStyle || null,
         playbackSpeed: Number(state.settings.playbackSpeed || 1),
-        externalSubs,
-        skipIntervals,
         autoSkipIntro: Boolean(state.settings.autoSkipIntro),
         autoSkipOutro: Boolean(state.settings.autoSkipOutro),
         autoSkipRecap: Boolean(state.settings.autoSkipRecap),
         autoSkipTypes: state.settings.autoSkipTypes || [],
-        skipShortcut: state.settings.skipShortcut || "off",
+        playerShortcuts: window.playerShortcuts.bindings(state.settings),
         showTimelineSegments: state.settings.showTimelineSegments !== false,
         showNextAtOutro: state.settings.showNextAtOutro !== false,
         nextEpisodeInfo,
         hasNext: Boolean(nextEpisodeInfo),
       });
-      return;
+      if (!result?.ok) return result;
+      desktopEpisode = { sessionId, meta, video, epNum, stream, useAnime4k };
+      updateDesktopMetadata(desktopEpisode);
+      return result;
     }
 
     closePlayer(false);
     $("#playerOverlay").classList.remove("hidden");
+    const keys = window.playerShortcuts.bindings(state.settings);
+    window.playerShortcuts.applyHints(keys, "web");
     $("#playerLoading").classList.remove("hidden");
     $("#playerLoadingText").textContent = useAnime4k ? `Starting Anime4K (${state.settings.anime4kPreset})…` : "Loading stream…";
     $("#playerTitle").textContent = meta.name || "Anivio";
@@ -1026,8 +1296,10 @@
     const v = $("#videoEl");
 
     state.player = {
+      keys,
       sessionId: null, hls: null, meta, video, epNumber: epNum,
       originalUrl: stream.url, originalHeaders: stream.headers || {},
+      streamSource,
       anime4kActive: useAnime4k, lastSyncedPos: -1, watchedReported: false,
       skipIntervals: [], autoSkippedKeys: new Set(), hideControlsTimer: null,
     };
@@ -1077,7 +1349,7 @@
         hls.loadSource(url);
         hls.attachMedia(v);
         hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-          if (!useAnime4k && startSeconds > 1) v.currentTime = startSeconds;
+          if (!shouldTranscode && startSeconds > 0) v.currentTime = startSeconds;
           v.play().catch(() => {});
           $("#playerLoading").classList.add("hidden");
         });
@@ -1087,7 +1359,7 @@
       } else {
         v.src = url;
         v.addEventListener("loadedmetadata", () => {
-          if (!useAnime4k && startSeconds > 1) v.currentTime = startSeconds;
+          if (!shouldTranscode && startSeconds > 0) v.currentTime = startSeconds;
           v.play().catch(() => {});
           $("#playerLoading").classList.add("hidden");
         }, { once: true });
@@ -1096,9 +1368,12 @@
           toast("Codec not supported in browser — turn on Anime4K or click Open in MPV");
         }, { once: true });
       }
+      return { ok: true };
     } catch (e) {
       $("#playerLoading").classList.add("hidden");
       toast(`Failed: ${e.message}`);
+      closePlayer();
+      return { ok: false };
     }
   }
 
@@ -1108,24 +1383,30 @@
     if (!p.meta) return;
     const pos = Math.floor((v.currentTime || 0) * 1000);
     const dur = Math.floor((v.duration || 0) * 1000);
+    if (pos < 1000) return;
     if (!force && Math.abs(pos - p.lastSyncedPos) < 5000) return;
     p.lastSyncedPos = pos;
     try {
-      await api("/api/progress", {
+      const { entry } = await api("/api/progress", {
         method: "POST",
         body: JSON.stringify({
-          mediaKey: mediaKeyFor(p.meta.id, p.epNumber),
+          mediaKey: mediaKeyFor(p.meta.id, p.epNumber, p.video?.season),
           parentMetaId: p.meta.id,
+          parentMetaType: p.meta.type,
+          videoId: p.video?.id,
+          season: p.video?.season,
+          totalEpisodes: p.meta.videos?.length || p.meta.episodes,
           anilistId: p.meta.anilistId || null,
           title: p.meta.name,
           poster: p.meta.background || p.meta.poster || "",
           episode: p.epNumber,
           episodeTitle: p.video?.title || p.video?.name || "",
           positionMs: pos, durationMs: dur,
-          streamUrl: p.originalUrl, headers: p.originalHeaders,
+          streamUrl: p.originalUrl, headers: p.originalHeaders, streamSource: p.streamSource,
           source: "pc-web", updatedAtMs: Date.now(),
         }),
       });
+      if (storeProgress([entry]) && !state.player.meta) refreshWatchingViews();
     } catch {}
     if (!p.watchedReported && dur > 30000 && pos / dur >= 0.85 && p.meta.anilistId) {
       p.watchedReported = true;
@@ -1134,6 +1415,7 @@
   }
 
   function closePlayer(hide = true) {
+    window.playerShortcuts.hideIndicator();
     if (state.player.meta) syncProgress(true);
     if (state.player.hls) { state.player.hls.destroy(); state.player.hls = null; }
     if (state.player.sessionId) {
@@ -1146,7 +1428,7 @@
     if (hide) {
       $("#playerOverlay").classList.add("hidden");
       if (state.activeMeta && !$("#detailsOverlay").classList.contains("hidden")) {
-        renderDetailsShell(state.activeMeta, null, false);
+        renderDetailsShell(state.activeMeta);
       }
     }
   }
@@ -1233,75 +1515,55 @@
   function buildContinueWatchingItems() {
     const out = [];
     const seenShowKeys = new Set();
-
-    // 1. In-progress LAN / PC / Phone episodes first (exact resume timestamps)
-    for (const p of state.progressItems) {
-      if (p.completed) continue;
-      const showKey = p.anilistId ? `al:${p.anilistId}` : (p.parentMetaId || p.title);
-      if (!showKey || seenShowKeys.has(showKey)) continue;
-      seenShowKeys.add(showKey);
-      const frac = p.durationMs > 0 ? Math.min(100, Math.round((p.positionMs / p.durationMs) * 100)) : 0;
-      const tag = p.source?.includes("mobile") ? "From Phone" : (p.source === "pc-mpv" ? "MPV" : "PC");
-      out.push({
-        kind: "resume",
-        payload: p,
-        title: p.title || "Episode",
-        sub: `Ep ${p.episode || 1}${p.episodeTitle ? " · " + p.episodeTitle : ""}`,
-        tag: `${tag} · ${fmtTime(p.positionMs)}`,
-        img: p.poster || "",
-        frac,
-        updatedAt: Number(p.updatedAtMs || 0),
+    const candidates = state.progressItems.map(progressMeta);
+    for (const { media: m, status } of state.libraryEntries) {
+      if (status !== "CURRENT" || !m) continue;
+      candidates.push({
+        id: `anilist:${m.id}`, anilistId: m.id, malId: m.idMal, type: "anime",
+        name: m.title?.userPreferred || m.title?.english || m.title?.romaji,
+        poster: m.coverImage?.extraLarge || m.coverImage?.large,
+        background: m.bannerImage, episodes: m.episodes,
+        genres: m.genres || [], releaseInfo: String(m.seasonYear || ""),
       });
     }
-
-    // 2. AniList "Watching" (CURRENT) -> show Up Next episode right in Continue Watching!
-    const watching = state.libraryEntries
-      .filter((e) => e.status === "CURRENT" && e.media)
-      .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
-
-    for (const e of watching) {
-      const m = e.media;
-      const showKey = `al:${m.id}`;
-      if (seenShowKeys.has(showKey)) continue;
-      seenShowKeys.add(showKey);
-      const total = Number(m.episodes || 0);
-      const done = Number(e.progress || 0);
-      const nextEp = total > 0 ? Math.min(total, done + 1) : done + 1;
-      const frac = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-      const preferPoster = state.settings.cwStyle === "poster";
-      const img = preferPoster
-        ? (m.coverImage?.extraLarge || m.coverImage?.large || m.bannerImage || "")
-        : (m.bannerImage || m.coverImage?.extraLarge || m.coverImage?.large || "");
-      const title = m.title?.userPreferred || m.title?.english || m.title?.romaji || "Untitled";
-      out.push({
-        kind: "upnext",
-        nextEp,
-        preview: {
-          id: `anilist:${m.id}`,
-          anilistId: m.id,
-          malId: m.idMal || null,
-          type: "anime",
-          name: title,
-          poster: m.coverImage?.extraLarge || m.coverImage?.large || "",
-          background: m.bannerImage || m.coverImage?.extraLarge || "",
-          description: stripHtml(m.description || ""),
-          releaseInfo: m.seasonYear ? String(m.seasonYear) : "",
-          genres: m.genres || [],
-        },
-        title,
-        sub: `Up Next · Ep ${nextEp}${total > 0 ? " / " + total : ""}`,
-        tag: done > 0 ? `Watched ${done}` : "Watching",
-        img,
-        frac,
-        updatedAt: Number(e.updatedAt || 0) * 1000,
-      });
+    for (const preview of candidates) {
+      const key = preview.anilistId ? `anilist:${preview.anilistId}` : preview.id;
+      if (!key || seenShowKeys.has(key)) continue;
+      seenShowKeys.add(key);
+      const show = showProgress(preview);
+      if (show.anilistId && key !== `anilist:${show.anilistId}`) {
+        if (seenShowKeys.has(`anilist:${show.anilistId}`)) continue;
+        seenShowKeys.add(`anilist:${show.anilistId}`);
+      }
+      const target = preferredEpisode(preview, show);
+      if (!target) continue;
+      const m = show.entry?.media;
+      const poster = m?.coverImage?.extraLarge || m?.coverImage?.large || preview.poster;
+      const img = (state.settings.cwStyle === "poster" ? poster : m?.bannerImage || preview.background) || poster;
+      const title = preview.name || "Episode";
+      const ep = `${target.season > 1 ? "S" + target.season + " · " : ""}Ep ${target.episode}`;
+      if (target.kind === "resume") {
+        out.push({
+          preview: progressMeta(target), target, source: target.streamSource, title, img,
+          sub: `${ep}${target.episodeTitle ? " · " + target.episodeTitle : ""}`,
+          tag: `Resume · ${fmtTime(target.positionMs)}`,
+          frac: target.durationMs ? Math.round(target.positionMs / target.durationMs * 100) : 0,
+          updatedAt: target.updatedAtMs,
+        });
+      } else {
+        out.push({
+          preview, target, source: show.completed?.streamSource, title, img,
+          sub: `Up Next · ${ep}${show.total ? " / " + show.total : ""}`,
+          tag: show.completed ? `Watched Ep ${show.completed.episode}` : "Watching",
+          frac: 0,
+          updatedAt: show.completed?.updatedAtMs || Number(show.entry?.updatedAt || 0) * 1000,
+        });
+      }
     }
-
-    return out.slice(0, 16);
+    return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
   }
 
-  function renderHome() {
-    const cw = buildContinueWatchingItems();
+  function renderHome(cw) {
     const showHero = state.settings.heroEnabled !== false && state.heroItems.length > 0;
     return `
       ${showHero ? `
@@ -1324,13 +1586,10 @@
             <div class="row-wrap">
               <button class="row-scroll-btn left" data-row-scroll="CW:-1">‹</button>
               <div class="cw-row" id="shelfRowCW">
-                ${cw.map((item) => {
+                ${cw.map((item, index) => {
                   const cwCls = `style-${state.settings.cwStyle || "wide"}`;
-                  const attr = item.kind === "resume"
-                    ? `data-resume='${esc(JSON.stringify(item.payload))}'`
-                    : `data-upnext='${esc(JSON.stringify({ preview: item.preview, nextEp: item.nextEp }))}'`;
                   return `
-                    <div class="cw-card ${cwCls}" ${attr}>
+                    <div class="cw-card ${cwCls}" data-continue="${index}">
                       <div class="cw-media">
                         <img src="${esc(item.img)}" alt="" />
                         <span class="cw-top-tag">${esc(item.tag)}</span>
@@ -1433,13 +1692,16 @@
             releaseInfo: m.seasonYear ? String(m.seasonYear) : "",
             genres: m.genres || [],
           };
-          return posterCardHtml(prev, `Ep ${e.progress}${m.episodes ? "/" + m.episodes : ""}`);
+          const show = showProgress(prev);
+          const episode = show.resume?.episode || show.completed?.episode || 0;
+          return posterCardHtml(prev, `Ep ${episode}${m.episodes ? "/" + m.episodes : ""}`);
         }).join("")}</div>` : `<div class="empty-state">Nothing in this list yet.</div>`}
       </div>
     `;
   }
 
   function renderSettings() {
+    if (state.settingsSubPage === "shortcuts") return renderShortcutSettings();
     if (state.settingsSubPage === "addons") return renderAddonsPage();
     if (state.settingsSubPage === "anilist") return renderAniListPage();
     if (state.settingsSubPage === "playback" || state.settingsSubPage === "pc") return renderPlaybackSettingsPage();
@@ -1509,6 +1771,13 @@
             </div>
             <span class="muted">›</span>
           </div>
+          <div class="nuvio-row clickable" data-sub="shortcuts">
+            <div>
+              <strong>Keyboard Shortcuts</strong>
+              <div class="muted small">Fullscreen · ${esc(window.playerShortcuts.describe(window.playerShortcuts.bindings(s).fullscreen) || "Unassigned")}</div>
+            </div>
+            <span class="muted">›</span>
+          </div>
           <div class="nuvio-row clickable" data-sub="subtitles">
             <div>
               <strong>Subtitles &amp; Auto-Sync</strong>
@@ -1519,7 +1788,7 @@
           <div class="nuvio-row clickable" data-sub="skip">
             <div>
               <strong>Skip Segments</strong>
-              <div class="muted small">IntroDB · SkipDB · AniSkip · Key: ${esc((s.skipShortcut || "off").toUpperCase())} · Outro card: ${s.showNextAtOutro !== false ? "On" : "Off"}</div>
+              <div class="muted small">IntroDB · SkipDB · AniSkip · Outro card: ${s.showNextAtOutro !== false ? "On" : "Off"}</div>
             </div>
             <span class="muted">›</span>
           </div>
@@ -1562,6 +1831,112 @@
         </div>
       </div>
     `;
+  }
+
+  function renderShortcutSettings() {
+    const shortcuts = window.playerShortcuts;
+    const keys = shortcuts.bindings(state.settings);
+    return `
+      <div class="page-pad shortcut-page">
+        <div class="row-flex">
+          <button class="circle-btn" data-sub="root" aria-label="Back to Settings">←</button>
+          <h1 class="page-title">Keyboard Shortcuts</h1>
+          <button class="btn-outline btn-sm" id="resetShortcuts">Reset defaults</button>
+        </div>
+        <div class="muted small">Add a key or combination, then press it. Select a shortcut to remove it. Esc cancels.</div>
+        <div class="nuvio-group" id="shortcutList">
+          ${shortcuts.actions.filter(action => window.anivioDesktop?.isDesktop || action.web || action.id.startsWith("volume")).map(action => `
+            <div class="nuvio-row shortcut-row" data-action="${action.id}">
+              <strong>${action.label}</strong>
+              <div class="shortcut-keys">
+                ${keys[action.id].map(key => `
+                  <button class="shortcut-key" data-remove="${esc(key)}" aria-label="Remove ${esc(shortcuts.label(key))} from ${action.label}">
+                    <kbd>${esc(shortcuts.label(key))}</kbd><span aria-hidden="true">×</span>
+                  </button>
+                `).join("")}
+                <button class="btn-outline btn-sm" data-add aria-label="Add shortcut for ${action.label}">+ Add key</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        <div class="muted small" role="status" id="shortcutStatus"></div>
+      </div>
+    `;
+  }
+
+  function bindShortcutSettings() {
+    const list = $("#shortcutList");
+    const shortcuts = window.playerShortcuts;
+    const keys = shortcuts.bindings(state.settings);
+    let capture = null;
+
+    async function save(next) {
+      const buttons = [...viewport.querySelectorAll(".shortcut-page button")];
+      buttons.forEach(button => { button.disabled = true; });
+      try {
+        const saved = await api("/api/settings", { method: "POST", body: JSON.stringify({ playerShortcuts: next }) });
+        if (!saved.playerShortcuts) throw new Error("Restart PC Companion to save shortcuts.");
+        state.settings.playerShortcuts = saved.playerShortcuts;
+        if (list.isConnected) render();
+      } catch (error) {
+        buttons.forEach(button => { button.disabled = false; });
+        toast(error.message);
+      }
+    }
+
+    function stopCapture() {
+      if (!capture) return;
+      capture.abort();
+      capture = null;
+      const button = list.querySelector("[data-recording]");
+      button.removeAttribute("data-recording");
+      button.textContent = "+ Add key";
+    }
+
+    function startCapture(button, id) {
+      stopCapture();
+      capture = new AbortController();
+      const options = { capture: true, signal: capture.signal };
+      const status = $("#shortcutStatus");
+      status.textContent = "";
+      button.dataset.recording = "";
+      button.textContent = "Press a key…";
+      button.focus();
+      window.addEventListener("blur", stopCapture, options);
+      button.addEventListener("blur", stopCapture, options);
+      window.addEventListener("keydown", event => {
+        if (event.key === "Tab") {
+          stopCapture();
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.key === "Escape") {
+          stopCapture();
+          return;
+        }
+        const key = shortcuts.keyFor(event);
+        if (!key || event.repeat) return;
+        const owner = shortcuts.actions.find(action => keys[action.id].includes(key));
+        if (owner) {
+          button.textContent = `${shortcuts.label(key)} · ${owner.label}`;
+          status.textContent = "Remove the existing shortcut first, or press another key.";
+          return;
+        }
+        stopCapture();
+        save({ ...keys, [id]: [...keys[id], key] });
+      }, options);
+    }
+
+    list.querySelectorAll("[data-action]").forEach(row => {
+      const id = row.dataset.action;
+      const add = row.querySelector("[data-add]");
+      add.onclick = () => startCapture(add, id);
+      row.querySelectorAll("[data-remove]").forEach(button => {
+        button.onclick = () => save({ ...keys, [id]: keys[id].filter(key => key !== button.dataset.remove) });
+      });
+    });
+    $("#resetShortcuts").onclick = () => save(shortcuts.bindings({}));
   }
 
   function renderAddonsPage() {
@@ -2216,16 +2591,9 @@
             <div><strong>Next Episode Popup at Outro</strong><div class="muted small">Show mobile-style Next Episode card when the outro starts</div></div>
             <label class="switch"><input type="checkbox" id="vidNextOutro" ${s.showNextAtOutro !== false ? "checked" : ""} /><span class="slider"></span></label>
           </div>
-          <div class="nuvio-row">
-            <div><strong>Skip Segment Key</strong><div class="muted small">Shortcut to skip Intro / Recap / Outro when the skip button is visible</div></div>
-            <select id="vidSkipShortcut" style="width:auto">
-              ${[
-                ["off", "Off"],
-                ["space", "Space"],
-                ["f", "F"],
-                ["both", "Space or F"],
-              ].map(([code, lbl]) => `<option value="${code}" ${(s.skipShortcut || "off") === code ? "selected" : ""}>${lbl}</option>`).join("")}
-            </select>
+          <div class="nuvio-row clickable" data-sub="shortcuts">
+            <strong>Skip Segment Key</strong>
+            <span>${esc(window.playerShortcuts.describe(window.playerShortcuts.bindings(s).skip) || "Unassigned")} ›</span>
           </div>
           <div class="nuvio-row" style="flex-direction:column;align-items:stretch;gap:10px">
             <div>
@@ -2326,43 +2694,55 @@
   }
 
   // --- Full-screen Details View ---
-  async function openDetails(preview, preferredEp = null) {
+  async function openDetails(preview) {
     const overlay = $("#detailsOverlay");
     overlay.classList.remove("hidden");
     overlay.scrollTop = 0;
 
-    let meta = { ...preview, videos: [] };
-    renderDetailsShell(meta, preferredEp, true);
-
-    const [fetched, mappings] = await Promise.all([
-      fetchMetaDetails(preview),
-      resolveAnimeMappings(preview.id),
-    ]);
-    const fillerMap = await fetchFillerMap(preview.id, mappings);
-    const resolvedAniListId = preview.anilistId || mappings?.anilist_id || null;
-    const resolvedMalId = preview.malId || mappings?.mal_id || null;
-    if (fetched) {
-      meta = { ...preview, ...fetched, anilistId: resolvedAniListId, malId: resolvedMalId, _mappings: mappings, videos: fetched.videos || [], _fillerMap: fillerMap };
-    } else {
-      meta = { ...meta, anilistId: resolvedAniListId, malId: resolvedMalId, _mappings: mappings, _fillerMap: fillerMap };
-    }
+    const meta = { ...preview, videos: [] };
     state.activeMeta = meta;
-    renderDetailsShell(meta, preferredEp, false);
+    state.activeSeason = preferredEpisode(meta, showProgress(meta))?.season ?? 1;
+    renderDetailsShell(meta, true);
+
+    const refresh = () => {
+      if (state.activeMeta === meta && !overlay.classList.contains("hidden")) {
+        renderDetailsShell(meta);
+      }
+    };
+    const mappings = resolveAnimeMappings(preview.id).then(maps => {
+      meta._mappings = maps;
+      meta.anilistId ||= maps?.anilist_id;
+      meta.malId ||= maps?.mal_id;
+      return maps;
+    });
+    const fetched = await fetchMetaDetails(preview);
+    if (state.activeMeta !== meta) return;
+    if (fetched) Object.assign(meta, fetched, { videos: fetched.videos || [] });
+    refresh();
+    const maps = await mappings;
+    if (state.activeMeta !== meta) return;
+    refresh();
+    meta._fillerMap = await fetchFillerMap(preview.id, maps);
+    refresh();
   }
 
-  function renderDetailsShell(meta, preferredEp, loading) {
+  function renderDetailsShell(meta, loading = false) {
     const overlay = $("#detailsOverlay");
     const bg = meta.background || meta.banner || meta.poster || "";
-    const videos = Array.isArray(meta.videos) ? meta.videos : [];
+    const videos = orderedEpisodes(meta);
+    const show = showProgress(meta);
+    const target = preferredEpisode(meta, show);
+    const nextSuggestedEp = target?.episode;
+    const nextSeason = Number(target?.season ?? state.activeSeason);
+    const label = target?.kind === "resume" ? "Resume" : target ? "Up Next" : "Play";
+    const episodeLabel = nextSuggestedEp ? ` ${nextSeason > 1 ? "S" + nextSeason + " · " : ""}Ep ${nextSuggestedEp}` : "";
     const seasons = [...new Set(videos.map((v) => v.season ?? 1))].sort((a, b) => a - b);
     if (seasons.length && !seasons.includes(state.activeSeason)) state.activeSeason = seasons[0];
-    const seasonVideos = seasons.length ? videos.filter((v) => (v.season ?? 1) === state.activeSeason) : videos;
+    const seasonVideos = videos.filter(v => v.season === state.activeSeason);
+    const descending = state.settings.episodeOrder === "desc";
+    if (descending) seasonVideos.reverse();
     const isList = state.settings.episodeCardStyle === "list";
     const fillerMap = meta._fillerMap || {};
-    const aniListEntry = findAniListEntry(meta);
-    const alProgress = Number(aniListEntry?.progress || 0);
-    const alCompleted = aniListEntry?.status === "COMPLETED";
-    const nextSuggestedEp = preferredEp || (aniListEntry && !alCompleted ? alProgress + 1 : null);
 
     overlay.innerHTML = `
       <button class="circle-btn detail-back" id="detailCloseBtn" aria-label="Back">←</button>
@@ -2373,11 +2753,11 @@
           ${meta.logo ? `<img class="detail-logo" src="${esc(meta.logo)}" alt="${esc(meta.name)}" />` : `<h1 class="detail-title">${esc(meta.name)}</h1>`}
           <div class="hero-meta-line" style="justify-content:flex-start">
             ${imdbBadgeHtml(meta.imdbRating)}
-            ${aniListEntry ? `<span class="badge ok">${alCompleted ? "Completed" : esc(aniListEntry.status)} · Ep ${alProgress}${aniListEntry.media?.episodes ? "/" + aniListEntry.media.episodes : ""}</span>` : ""}
+            ${show.completed ? `<span class="badge ok">${show.finished ? "Completed" : "Watched"} · Ep ${show.completed.episode}${show.total ? "/" + show.total : ""}</span>` : ""}
             ${[meta.releaseInfo, meta.runtime, ...(meta.genres || []).slice(0, 4)].filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join('<span class="hero-meta-dot">•</span>')}
           </div>
           <div class="hero-actions">
-            <button class="btn-primary" id="detailPlayBtn">▶ ${nextSuggestedEp ? `Play Ep ${nextSuggestedEp}` : "Play"}</button>
+            <button class="btn-primary" id="detailPlayBtn" ${loading ? "disabled" : ""}>▶ ${label}${episodeLabel}</button>
           </div>
         </div>
       </div>
@@ -2391,14 +2771,24 @@
           </div>
         ` : ""}
 
-        <h3 style="margin:0">Episodes ${seasonVideos.length ? `(${seasonVideos.length})` : ""}</h3>
+        <div class="row-flex episode-heading">
+          <h3>Episodes ${seasonVideos.length ? `(${seasonVideos.length})` : ""}</h3>
+          ${seasonVideos.length > 1 ? `
+            <div class="chip-row" role="group" aria-label="Episode order">
+              <button class="chip ${descending ? "" : "active"}" data-episode-order="asc" aria-pressed="${!descending}">Low to high</button>
+              <button class="chip ${descending ? "active" : ""}" data-episode-order="desc" aria-pressed="${descending}">High to low</button>
+            </div>
+          ` : ""}
+        </div>
         ${loading ? `<div class="empty-state">Loading episode list…</div>` :
           seasonVideos.length ? `
             <div class="episode-grid ${isList ? "ep-list" : ""}">
               ${seasonVideos.map((v, idx) => {
                 const epNum = Number(v.episode ?? v.number ?? (idx + 1));
-                const prog = findProgressForMeta(meta, epNum);
-                const isWatched = Boolean(prog?.completed || alCompleted || (aniListEntry && epNum <= alProgress));
+                const season = Number(v.season ?? 1);
+                const prog = episodeProgress(show, epNum, season);
+                const isWatched = isEpisodeWatched(show, epNum, season);
+                const isTarget = epNum === nextSuggestedEp && season === nextSeason;
                 const air = v.released ? new Date(v.released).toLocaleDateString() : "";
                 const cls = fillerMap[epNum] || ((v.filler !== undefined || v.recap !== undefined) ? { filler: Boolean(v.filler), recap: Boolean(v.recap) } : null);
                 const shouldBlur = Boolean(state.settings.blurUnwatched && !isWatched);
@@ -2414,10 +2804,10 @@
                       : `Resume ${fmtTime(prog.positionMs)}`)
                   : "";
                 return `
-                  <div class="ep-card ${isList ? "ep-list-item" : ""}" data-ep-idx="${idx}">
+                  <div class="ep-card ${isList ? "ep-list-item" : ""} ${isTarget ? "ep-current" : ""}" data-ep-idx="${idx}" tabindex="0" role="button" aria-haspopup="menu">
                     <div class="ep-thumb-wrap">
                       <img class="${shouldBlur ? "blurred" : ""}" src="${esc(v.thumbnail || bg)}" loading="lazy" alt="" />
-                      <span class="ep-num-badge">EP ${esc(epNum)}</span>
+                      <span class="ep-num-badge">${isTarget ? label + " · " : ""}EP ${esc(epNum)}</span>
                       ${isWatched ? `<span class="ep-watched-badge">✓</span>` : ""}
                       ${progPct > 0 ? `<div class="ep-prog-track"><span style="width:${progPct}%"></span></div>` : ""}
                     </div>
@@ -2443,61 +2833,116 @@
 
     $("#detailCloseBtn").onclick = () => overlay.classList.add("hidden");
     $("#detailPlayBtn").onclick = () => {
+      if (target?.kind === "resume" && target.streamUrl) {
+        resumeEpisode(target, meta);
+        return;
+      }
       const targetEp = nextSuggestedEp || 1;
-      const vid = seasonVideos.find((v) => (v.episode ?? v.number) === targetEp) || seasonVideos[0] || { id: meta.id };
-      openStreamsForEpisode(meta, vid, vid.episode ?? vid.number ?? targetEp);
+      const vid = target?.video || videos.find(v => Number(v.episode ?? v.number) === targetEp && Number(v.season ?? 1) === nextSeason)
+        || (nextSuggestedEp ? { episode: targetEp, season: nextSeason } : videos.find(v => v.season === state.activeSeason));
+      openStreamsForEpisode(meta, vid, vid?.episode ?? vid?.number ?? targetEp);
     };
+    overlay.querySelectorAll("[data-episode-order]").forEach(btn => {
+      btn.onclick = () => {
+        const episodeOrder = btn.dataset.episodeOrder;
+        if (episodeOrder === state.settings.episodeOrder) return;
+        state.settings.episodeOrder = episodeOrder;
+        renderDetailsShell(meta);
+        overlay.querySelector(`[data-episode-order="${episodeOrder}"]`).focus({ preventScroll: true });
+        api("/api/settings", { method: "POST", body: JSON.stringify({ episodeOrder }) })
+          .catch(() => toast("Couldn’t save episode order."));
+      };
+    });
     overlay.querySelectorAll("[data-season]").forEach((btn) => {
       btn.onclick = () => {
         state.activeSeason = Number(btn.dataset.season);
-        renderDetailsShell(meta, preferredEp, false);
+        renderDetailsShell(meta);
       };
     });
     overlay.querySelectorAll("[data-ep-idx]").forEach((card) => {
-      card.onclick = () => {
-        const vid = seasonVideos[Number(card.dataset.epIdx)];
-        const epNum = vid.episode ?? vid.number ?? (Number(card.dataset.epIdx) + 1);
-        openStreamsForEpisode(meta, vid, epNum);
+      const vid = seasonVideos[Number(card.dataset.epIdx)];
+      const epNum = Number(vid.episode ?? vid.number ?? (Number(card.dataset.epIdx) + 1));
+      card.onclick = () => openStreamsForEpisode(meta, vid, epNum);
+      card.oncontextmenu = event => openEpisodeMenu(event, meta, vid);
+      card.onkeydown = event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          card.click();
+        }
       };
     });
+  }
+
+  function resumeEpisode(p, meta) {
+    const video = meta.videos?.find(v => p.videoId && v.id === p.videoId)
+      || { id: p.videoId, season: p.season, title: p.episodeTitle };
+    return startWebPlayer(
+      { ...p.streamSource, url: p.streamUrl, headers: p.headers || {} },
+      meta, video, p.episode || 1, (p.positionMs || 0) / 1000, state.settings.anime4kEnabled
+    );
+  }
+
+  async function playContinueWatching({ preview, target, source }) {
+    const meta = { ...preview };
+    if (target.streamUrl) {
+      const result = await resumeEpisode(target, meta).catch(() => null);
+      if (result?.ok) return;
+    }
+
+    const epNum = Number(target.episode || 1);
+    const season = Number(target.season ?? 1);
+    let video = { id: target.videoId, season, episode: epNum, title: target.episodeTitle };
+    const context = showStreamSearch(meta, video, epNum);
+    await state.manifestsReady?.catch(() => {});
+    if (state.streamsContext !== context) return;
+    const details = await fetchMetaDetails(meta, AbortSignal.timeout(5000));
+    if (state.streamsContext !== context) return;
+    if (details) Object.assign(meta, details);
+    video = orderedEpisodes(meta).find(v => v.season === season && v.episode === epNum) || video;
+
+    let requests = searchStreams(meta, video, epNum);
+    let stream = await firstMatchingStream(requests, source);
+    if (!stream) stream = (await Promise.all(requests)).flat()[0];
+    if (state.streamsContext !== context) return;
+
+    // AniList library entries may only have an AniList ID, while add-ons use Kitsu or MAL.
+    if (!stream && meta.id?.startsWith("anilist:") && state.addons.some(a => a.enabled)) {
+      const maps = await resolveAnimeMappings(meta.id, AbortSignal.timeout(5000));
+      if (state.streamsContext !== context) return;
+      meta._mappings = maps;
+      const malId = maps.mal_id || meta.malId;
+      const ids = [maps.kitsu_id && `kitsu:${maps.kitsu_id}`, malId && `mal:${malId}`].filter(Boolean);
+      requests = ids.flatMap(id => searchStreams({ ...meta, id }, video, epNum));
+      stream = await firstMatchingStream(requests);
+      if (state.streamsContext !== context) return;
+    }
+
+    if (stream) {
+      closeStreams();
+      const result = await startWebPlayer(stream, meta, video, epNum, (target.positionMs || 0) / 1000)
+        .catch(() => null);
+      if (result?.ok || state.streamsContext) return;
+    }
+    openStreamsForEpisode(meta, video, epNum, requests);
   }
 
   function render() {
     updateHeader();
-    if (state.view === "home") viewport.innerHTML = renderHome();
+    const cw = state.view === "home" ? buildContinueWatchingItems() : [];
+    if (state.view === "home") viewport.innerHTML = renderHome(cw);
     else if (state.view === "search") viewport.innerHTML = renderSearch();
     else if (state.view === "library") viewport.innerHTML = renderLibrary();
     else if (state.view === "settings") viewport.innerHTML = renderSettings();
-    bindViewEvents();
+    bindViewEvents(cw);
     if (state.view === "home") startHeroAutoRotate();
   }
 
-  function bindViewEvents() {
+  function bindViewEvents(cw) {
     viewport.querySelectorAll("[data-preview]").forEach((el) => {
       el.onclick = () => openDetails(JSON.parse(el.dataset.preview));
     });
-    viewport.querySelectorAll("[data-upnext]").forEach((el) => {
-      el.onclick = () => {
-        const d = JSON.parse(el.dataset.upnext);
-        openDetails(d.preview, d.nextEp);
-      };
-    });
-    viewport.querySelectorAll("[data-resume]").forEach((el) => {
-      el.onclick = () => {
-        const p = JSON.parse(el.dataset.resume);
-        if (p.streamUrl) {
-          startWebPlayer(
-            { url: p.streamUrl, headers: p.headers || {} },
-            { id: p.parentMetaId || `anilist:${p.anilistId}`, anilistId: p.anilistId, name: p.title, background: p.poster },
-            { title: p.episodeTitle },
-            p.episode || 1,
-            (p.positionMs || 0) / 1000,
-            state.settings.anime4kEnabled
-          );
-        } else {
-          openDetails({ id: p.parentMetaId || `anilist:${p.anilistId}`, type: "anime", name: p.title, poster: p.poster }, p.episode || 1);
-        }
-      };
+    viewport.querySelectorAll("[data-continue]").forEach(el => {
+      el.onclick = () => playContinueWatching(cw[Number(el.dataset.continue)]);
     });
 
     const prev = $("#heroPrev"), next = $("#heroNext");
@@ -2535,6 +2980,7 @@
     viewport.querySelectorAll("[data-sub]").forEach((el) => {
       el.onclick = () => { state.settingsSubPage = el.dataset.sub; render(); };
     });
+    if ($("#shortcutList")) bindShortcutSettings();
 
     // Add-ons page events
     const expBtn = $("#expBundleBtn");
@@ -2699,7 +3145,6 @@
     bindInstant("#vidShowSegments", () => saveVideoPatch({ showTimelineSegments: $("#vidShowSegments").checked }));
     bindInstant("#vidNextOutro", () => saveVideoPatch({ showNextAtOutro: $("#vidNextOutro").checked }));
     bindInstant("#vidAutoSyncSubs", () => saveVideoPatch({ autoSyncSubs: $("#vidAutoSyncSubs").checked }, "Auto-sync updated!"));
-    bindInstant("#vidSkipShortcut", () => saveVideoPatch({ skipShortcut: $("#vidSkipShortcut").value }, "Skip shortcut updated!"));
     bindInstant("#vidPrefAudioLang", () => saveVideoPatch({ preferredAudio: buildPrefAudioList($("#vidPrefAudioLang").value) }, "Default audio updated!"));
     bindInstant("#vidPrefSubLang", () => saveVideoPatch({ preferredSubLang: $("#vidPrefSubLang").value }, "Default subtitles updated!"));
     bindInstant("#vidSpeed", () => saveVideoPatch({ playbackSpeed: Number($("#vidSpeed").value || 1) }, "Playback speed updated!"));
@@ -2881,15 +3326,11 @@
         }
       } catch {}
     });
-    es.addEventListener("progress", (e) => {
-      try {
-        const entry = JSON.parse(e.data);
-        const i = state.progressItems.findIndex((p) => p.mediaKey === entry.mediaKey);
-        if (i >= 0) state.progressItems[i] = entry;
-        else state.progressItems.unshift(entry);
-        state.progressItems.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
-      } catch {}
-    });
+    function onProgress(entries) {
+      if (storeProgress(entries) && !desktopEpisode && !state.player.meta) refreshWatchingViews();
+    }
+    es.addEventListener("progress", e => onProgress([JSON.parse(e.data)]));
+    es.addEventListener("progress_batch", e => onProgress(JSON.parse(e.data).items));
     es.addEventListener("addons", async () => {
       await loadAddonsAndCatalogs();
       render();
@@ -2920,7 +3361,7 @@
       };
     });
 
-    $("#streamsCloseBtn").onclick = () => $("#streamsModal").classList.add("hidden");
+    $("#streamsCloseBtn").onclick = closeStreams;
     $("#importCloseBtn").onclick = () => $("#importModal").classList.add("hidden");
     $("#importCancelBtn").onclick = () => $("#importModal").classList.add("hidden");
     $("#importTextarea").oninput = updateImportPreview;
@@ -2951,7 +3392,7 @@
     $("#playerA4kToggle").onclick = () => {
       const p = state.player;
       if (!p.meta) return;
-      startWebPlayer({ url: p.originalUrl, headers: p.originalHeaders }, p.meta, p.video, p.epNumber, v.currentTime || 0, !p.anime4kActive);
+      startWebPlayer({ ...p.streamSource, url: p.originalUrl, headers: p.originalHeaders }, p.meta, p.video, p.epNumber, v.currentTime || 0, !p.anime4kActive);
     };
     $("#playerMpvBtn").onclick = () => {
       const p = state.player;
@@ -3036,17 +3477,28 @@
     $("#nextEpFloatBtn").onclick = triggerNextEpisode;
 
     document.addEventListener("keydown", (e) => {
+      if ($("#episodeMenu").matches(":popover-open")) return;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
       if (!$("#playerOverlay").classList.contains("hidden")) {
-        if (e.key === "Escape") closePlayer(true);
-        else if (e.key === " ") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
-        else if (e.key === "ArrowRight") v.currentTime = Math.min(v.duration || 99999, v.currentTime + 10);
-        else if (e.key === "ArrowLeft") v.currentTime = Math.max(0, v.currentTime - 10);
-        else if (e.key.toLowerCase() === "f") document.fullscreenElement ? document.exitFullscreen() : $("#playerStage").requestFullscreen?.();
-        else if (e.key.toLowerCase() === "m") { v.muted = !v.muted; $("#pMuteBtn").textContent = v.muted ? "🔇" : "🔊"; }
-        else if (e.key.toLowerCase() === "n") triggerNextEpisode();
+        if (e.key === "Escape") {
+          closePlayer(true);
+          return;
+        }
+        const compact = window.playerShortcuts.handle(e, state.player.keys, "web", delta => {
+          const slider = $("#pVolRange");
+          slider.value = String(Math.max(0, Math.min(1, v.volume + delta / 100)));
+          slider.dispatchEvent(new Event("input"));
+          return Math.round(v.volume * 100);
+        }, !v.paused);
+        if (compact) {
+          clearTimeout(state.player.hideControlsTimer);
+          $("#playerStage").classList.add("controls-hidden");
+        } else if (e.defaultPrevented) revealPlayerControls();
+      } else if (e.key === "F11" && window.anivioDesktop) {
+        e.preventDefault();
+        if (!e.repeat) window.anivioDesktop.toggleFullscreen();
       } else if (e.key === "Escape") {
-        $("#streamsModal").classList.add("hidden");
+        closeStreams();
         $("#importModal").classList.add("hidden");
         $("#detailsOverlay").classList.add("hidden");
       }
@@ -3072,7 +3524,10 @@
     }
 
     await Promise.all([
-      api("/api/progress").then((d) => { state.progressItems = d.items || []; }).catch(() => {}),
+      api("/api/progress?history=1").then((d) => {
+        state.progressItems = d.items || [];
+        refreshWatchingViews();
+      }).catch(() => {}),
       loadAddonsAndCatalogs().catch(() => {}),
       loadAniListLibrary(),
     ]);
@@ -3087,17 +3542,15 @@
           const st = ev.totalEpisodes && ev.episode >= ev.totalEpisodes ? "COMPLETED" : "CURRENT";
           await saveAniListProgress(ev.anilistId, ev.episode, st);
         } else if (ev.type === "closed") {
-          await api("/api/progress").then((d) => { state.progressItems = d.items || []; }).catch(() => {});
-          if (state.activeMeta && !$("#detailsOverlay").classList.contains("hidden")) {
-            renderDetailsShell(state.activeMeta, null, false);
-          } else if (state.view === "home") {
-            render();
-          }
-        } else if (ev.type === "next" && ev.meta) {
-          const nextEp = Number(ev.meta.episode || 1) + 1;
-          const m = state.activeMeta || { id: ev.meta.parentMetaId, name: ev.meta.title, anilistId: ev.meta.anilistId, background: ev.meta.poster };
-          const vid = (m.videos || []).find((x) => Number(x.episode ?? x.number) === nextEp) || { id: m.id };
-          openStreamsForEpisode(m, vid, nextEp);
+          if (desktopEpisode?.sessionId === ev.meta?.sessionId) desktopEpisode = null;
+          await api("/api/progress?history=1").then(d => {
+            storeProgress(d.items || []);
+          }).catch(() => {});
+          if (desktopEpisode) return;
+          refreshWatchingViews();
+        } else if (desktopEpisode && desktopEpisode.sessionId === ev.sessionId) {
+          if (ev.type === "preload-next") desktopEpisode.preload ||= prepareNextEpisode(desktopEpisode);
+          if (ev.type === "next") await playNextDesktopEpisode(desktopEpisode);
         }
       });
     }

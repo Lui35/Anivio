@@ -282,6 +282,7 @@ class SharedStateStore:
             "showCatalogType": False,
             "hideLabels": False,
             "episodeCardStyle": "horizontal",
+            "episodeOrder": "asc",
             "fillerVisibility": "filler_only",
             "fillerBadgeStyle": "amber_pill",
             "includeRecapAsFiller": True,
@@ -394,7 +395,7 @@ class SharedStateStore:
         return result
 
     # --- Watch progress ---
-    def get_progress_list(self, limit: int = 80) -> list[dict[str, Any]]:
+    def get_progress_list(self, limit: Optional[int] = 80) -> list[dict[str, Any]]:
         with self.lock:
             items = sorted(
                 self.progress.values(),
@@ -407,7 +408,8 @@ class SharedStateStore:
         with self.lock:
             return dict(self.progress[media_key]) if media_key in self.progress else None
 
-    def upsert_progress(self, entry: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    @staticmethod
+    def _merge_progress(progress: dict[str, dict[str, Any]], entry: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         media_key = str(entry.get("mediaKey") or "").strip()
         if not media_key:
             parent_id = str(entry.get("parentMetaId") or entry.get("anilistId") or "").strip()
@@ -422,48 +424,71 @@ class SharedStateStore:
         duration_ms = max(0, int(entry.get("durationMs") or 0))
         completed = bool(entry.get("completed")) or (duration_ms > 0 and position_ms / duration_ms >= 0.85)
 
+        existing = progress.get(media_key)
+        if existing and int(existing.get("updatedAtMs") or 0) > incoming_ts:
+            return dict(existing), False
+
+        # Replaying an episode preserves its watched flag until explicitly cleared.
+        if existing and existing.get("completed") and entry.get("source") != "pc-manual":
+            completed = True
+
+        merged = dict(existing or {})
+        for key in (
+            "parentMetaId", "parentMetaType", "videoId", "anilistId", "title",
+            "poster", "background", "episodeTitle", "season", "episode", "totalEpisodes",
+            "streamUrl", "streamSource", "headers", "source",
+        ):
+            val = entry.get(key)
+            if val is not None and val != "":
+                merged[key] = val
+
+        merged.update({
+            "mediaKey": media_key,
+            "positionMs": position_ms,
+            "durationMs": duration_ms,
+            "completed": completed,
+            "updatedAtMs": incoming_ts,
+        })
+        progress[media_key] = merged
+        return dict(merged), True
+
+    def _save_progress(self, progress: dict[str, dict[str, Any]]) -> None:
+        # A long series of manual marks must not displace unrelated resume points.
+        automatic = [(key, item) for key, item in progress.items() if item.get("source") != "pc-manual"]
+        if len(automatic) > 300:
+            automatic.sort(key=lambda kv: int(kv[1].get("updatedAtMs") or 0), reverse=True)
+            for key, _ in automatic[300:]:
+                del progress[key]
+        self._write_json(self.progress_path, progress)
+        self.progress = progress
+
+    def upsert_progress(self, entry: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         with self.lock:
-            existing = self.progress.get(media_key)
-            if existing and int(existing.get("updatedAtMs") or 0) > incoming_ts:
-                return dict(existing), False
-
-            merged = dict(existing or {})
-            for key in (
-                "parentMetaId",
-                "parentMetaType",
-                "videoId",
-                "anilistId",
-                "title",
-                "poster",
-                "background",
-                "episodeTitle",
-                "season",
-                "episode",
-                "streamUrl",
-                "headers",
-                "source",
-            ):
-                val = entry.get(key)
-                if val is not None and val != "":
-                    merged[key] = val
-
-            merged.update({
-                "mediaKey": media_key,
-                "positionMs": position_ms,
-                "durationMs": duration_ms,
-                "completed": completed,
-                "updatedAtMs": incoming_ts,
-            })
-            self.progress[media_key] = merged
-            # Trim to newest 300 entries
-            if len(self.progress) > 300:
-                ordered = sorted(self.progress.items(), key=lambda kv: int(kv[1].get("updatedAtMs") or 0), reverse=True)
-                self.progress = dict(ordered[:300])
-            self._write_json(self.progress_path, self.progress)
-            saved = dict(merged)
-
+            progress = self.progress.copy()
+            saved, updated = self._merge_progress(progress, entry)
+            if not updated:
+                return saved, False
+            self._save_progress(progress)
         self.bus.publish("progress", saved)
         return saved, True
+
+    def mark_watched(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("Expected a nonempty episode list")
+        with self.lock:
+            progress = self.progress.copy()
+            saved = []
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("mediaKey") or not entry.get("parentMetaId"):
+                    raise ValueError("Missing episode identity")
+                item, updated = self._merge_progress(progress, {**entry, "source": "pc-manual", "completed": True})
+                if updated:
+                    saved.append(item)
+            if saved:
+                self._save_progress(progress)
+        if saved:
+            self.bus.publish("progress_batch", {"items": saved})
+        return saved
 
     def delete_progress(self, media_key: str) -> bool:
         with self.lock:
@@ -505,6 +530,7 @@ class SharedStateStore:
             "autoSkipRecap",
             "autoSkipTypes",
             "skipShortcut",
+            "playerShortcuts",
             "showTimelineSegments",
             "showNextAtOutro",
             "skipIntroEnabled",
@@ -525,6 +551,7 @@ class SharedStateStore:
             "showCatalogType",
             "hideLabels",
             "episodeCardStyle",
+            "episodeOrder",
             "fillerVisibility",
             "fillerBadgeStyle",
             "includeRecapAsFiller",
@@ -534,6 +561,8 @@ class SharedStateStore:
         }
         with self.lock:
             for k, v in patch.items():
+                if k == "episodeOrder" and v not in ("asc", "desc"):
+                    continue
                 if k in allowed:
                     self.settings[k] = v
             self._write_json(self.settings_path, self.settings)

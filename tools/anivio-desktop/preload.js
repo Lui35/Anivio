@@ -3,7 +3,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("anivioDesktop", {
   isDesktop: true,
   play: (payload) => ipcRenderer.invoke("anivio:play", payload),
-  closePlayer: () => ipcRenderer.invoke("anivio:close-player"),
+  updateEpisode: (sessionId, data) => ipcRenderer.send("anivio:episode-data", sessionId, data),
+  closePlayer: (sessionId) => ipcRenderer.invoke("anivio:close-player", sessionId),
   bringToFront: () => ipcRenderer.invoke("anivio:bring-to-front"),
   toggleFullscreen: () => ipcRenderer.invoke("anivio:toggle-fullscreen"),
   onPlayerEvent: (cb) => {

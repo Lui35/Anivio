@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("anivioHud", {
   command: (cmd, args = {}) => ipcRenderer.invoke("hud:command", cmd, args),
+  onEpisodeData: (cb) => ipcRenderer.on("hud:episode-data", (_, data) => cb(data)),
   onInit: (cb) => {
     const handler = (_, data) => cb(data);
     ipcRenderer.on("hud:init", handler);

@@ -58,6 +58,10 @@
 
   <!-- Full-screen Details View (mirrors DetailHero.kt + episodes + streams) -->
   <div class="details-overlay hidden" id="detailsOverlay"></div>
+  <div id="episodeMenu" popover="auto" role="menu" aria-label="Episode actions">
+    <button id="episodeWatchAction" type="button" role="menuitem">Mark as watched</button>
+    <button id="episodePreviousAction" type="button" role="menuitem" hidden>Mark all previous episodes as watched</button>
+  </div>
 
   <!-- Streams Sheet Modal -->
   <div class="sheet-backdrop hidden" id="streamsModal">
@@ -100,6 +104,7 @@
   <div class="player-overlay hidden" id="playerOverlay">
     <div class="player-stage" id="playerStage">
       <video id="videoEl" playsinline></video>
+      <div id="shortcutIndicator" class="hidden" role="status"></div>
       <div class="player-spinner-wrap hidden" id="playerLoading">
         <div class="spinner"></div>
         <span id="playerLoadingText">Loading stream…</span>
@@ -109,6 +114,7 @@
       <div class="player-float-actions">
         <button class="skip-btn hidden" id="skipSegmentBtn">
           <span id="skipSegmentLabel">Skip Intro</span>
+          <kbd id="skipSegmentKey">Enter</kbd>
           <span class="skip-provider" id="skipProviderTag"></span>
         </button>
         <button class="next-ep-btn hidden" id="nextEpFloatBtn">Next Episode →</button>
@@ -147,7 +153,7 @@
         </div>
         <div class="player-bottom-row">
           <div class="pctrl-group">
-            <button class="pctrl-btn" id="pPlayPauseBtn" title="Play/Pause (Space)">▶</button>
+            <button class="pctrl-btn" id="pPlayPauseBtn" title="Play/Pause">▶</button>
             <button class="pctrl-btn" id="pBack10Btn" title="Back 10s (←)">-10s</button>
             <button class="pctrl-btn" id="pFwd10Btn" title="Forward 10s (→)">+10s</button>
             <span class="pctrl-time" id="pTimeText">0:00 / 0:00</span>
@@ -155,7 +161,7 @@
           </div>
           <div class="pctrl-group">
             <button class="pctrl-btn" id="pMuteBtn" title="Mute (M)">🔊</button>
-            <input type="range" class="vol-range" id="pVolRange" min="0" max="1" step="0.02" value="1" />
+            <input type="range" class="vol-range" id="pVolRange" min="0" max="1" step="0.01" value="1" />
             <button class="pctrl-btn hidden" id="playerNextBtn" title="Next episode (N)">Next ›</button>
             <button class="pctrl-btn" id="pFullscreenBtn" title="Fullscreen (F)">⛶</button>
           </div>
@@ -166,6 +172,8 @@
 
   <div class="toast-host" id="toastHost"></div>
 
+  <script src="/app/scrollbars.js" defer></script>
+  <script src="/app/shortcuts.js" defer></script>
   <script src="/app/app.js" defer></script>
 </body>
 </html>

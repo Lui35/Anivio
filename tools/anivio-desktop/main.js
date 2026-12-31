@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen } = require("electron");
+const { app, BaseWindow, BrowserWindow, ipcMain, screen } = require("electron");
 const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
@@ -118,9 +118,9 @@ function saveDesktopPrefs(patch) {
 
 let desktopPrefs = loadDesktopPrefs();
 let mainWin = null;
+let videoWin = null;
 let hudWin = null;
 let companionProc = null;
-let isPlayerFullscreen = false;
 
 // Active native MPV session state
 let mpv = {
@@ -132,6 +132,9 @@ let mpv = {
   reqId: 1,
   buf: "",
   meta: null,
+  pendingEpisode: null,
+  nextRequested: false,
+  preloaded: false,
   lastSyncedPos: -1,
   watchedReported: false,
   addedExtTrackByUrl: new Map(),
@@ -273,58 +276,34 @@ function postJson(urlPath, body) {
   });
 }
 
-function getTargetBounds() {
-  if (!mainWin || mainWin.isDestroyed()) return { x: 0, y: 0, width: 1280, height: 720 };
-  if (isPlayerFullscreen || mainWin.isFullScreen()) {
-    return screen.getDisplayMatching(mainWin.getBounds()).bounds;
-  }
-  return mainWin.getContentBounds();
-}
-
-let syncTimer = null;
-let mpvGeomTimer = null;
-
 function syncOverlayBounds() {
-  if (!mainWin || mainWin.isDestroyed()) return;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    if (!mainWin || mainWin.isDestroyed()) return;
-    const bounds = getTargetBounds();
-    if (hudWin && !hudWin.isDestroyed()) {
-      hudWin.setBounds(bounds);
-    }
-  }, 16);
-
-  clearTimeout(mpvGeomTimer);
-  mpvGeomTimer = setTimeout(() => {
-    if (!mainWin || mainWin.isDestroyed()) return;
-    if (mpv.socket && !mpv.socket.destroyed && !isPlayerFullscreen) {
-      const b = getTargetBounds();
-      mpvSend(["set_property", "geometry", `${b.width}x${b.height}+${b.x}+${b.y}`]);
-    }
-  }, 60);
+  if (!mainWin || mainWin.isDestroyed() || mainWin.isMinimized()) return;
+  // Windows can shrink the fullscreen client area by a pixel on Alt+Tab.
+  const bounds = mainWin.isFullScreen()
+    ? screen.getDisplayMatching(mainWin.getBounds()).bounds
+    : mainWin.getContentBounds();
+  if (videoWin && !videoWin.isDestroyed()) videoWin.setBounds(bounds);
+  if (hudWin && !hudWin.isDestroyed()) hudWin.setBounds(bounds);
 }
 
-async function setPlayerFullscreen(next) {
-  isPlayerFullscreen = Boolean(next);
-  if (mainWin && !mainWin.isDestroyed()) {
-    mainWin.setFullScreen(isPlayerFullscreen);
-  }
-  if (mpv.socket && !mpv.socket.destroyed) {
-    await mpvSend(["set_property", "fullscreen", isPlayerFullscreen ? "yes" : "no"]);
-  }
-  const applyHudBounds = () => {
-    if (hudWin && !hudWin.isDestroyed()) {
-      hudWin.setBounds(getTargetBounds());
-      hudWin.setAlwaysOnTop(true, "screen-saver");
-      hudWin.moveTop();
-      hudWin.focus();
-    }
-  };
-  applyHudBounds();
-  setTimeout(applyHudBounds, 100);
-  setTimeout(applyHudBounds, 280);
-  return isPlayerFullscreen;
+function focusHud() {
+  if (!hudWin || hudWin.isDestroyed() || mainWin.isMinimized()) return;
+  if (hudWin.isVisible()) hudWin.focus();
+  else hudWin.show();
+}
+
+function showPlayer() {
+  if (!hudWin || hudWin.isDestroyed() || mainWin.isMinimized()) return;
+  syncOverlayBounds();
+  videoWin.showInactive();
+  if (mainWin.isFocused() || videoWin.isFocused()) focusHud();
+}
+
+function toggleFullscreen() {
+  if (!mainWin || mainWin.isDestroyed()) return false;
+  const next = !mainWin.isFullScreen();
+  mainWin.setFullScreen(next);
+  return next;
 }
 
 function mpvSend(command) {
@@ -432,8 +411,10 @@ function expandSlangList(pref) {
 }
 
 async function autoLoadPreferredSubtitle(payload) {
+  if (payload.loadingSubtitles || !mpv.socket || mpv.socket.destroyed || mpv.pendingEpisode) return;
   const prefCode = normSubLangCode(payload?.preferredSubLang || "eng");
   if (!prefCode || prefCode === "off") return;
+  payload.loadingSubtitles = true;
 
   // Wait briefly for MPV to populate embedded track-list
   let tracks = [];
@@ -466,7 +447,10 @@ async function autoLoadPreferredSubtitle(payload) {
   const match = extSubs.find(
     (s) => normSubLangCode(s.lang) === prefCode || normSubLangCode(s.langLabel) === prefCode
   );
-  if (!match) return;
+  if (!match) {
+    payload.loadingSubtitles = false;
+    return;
+  }
 
   logLine(`Auto-loading default add-on subtitle (${prefCode}): ${match.label}`);
   if (hudWin && !hudWin.isDestroyed()) {
@@ -536,9 +520,10 @@ async function autoLoadPreferredSubtitle(payload) {
 function connectMpvIpc(pipeName) {
   let attempts = 0;
   const tryConnect = () => {
-    if (!mpv.proc || mpv.proc.exitCode !== null) return;
+    if (mpv.pipe !== pipeName || !mpv.proc || mpv.proc.exitCode !== null) return;
     const sock = net.createConnection(pipeName);
     sock.once("connect", () => {
+      if (mpv.pipe !== pipeName) return sock.destroy();
       logLine("MPV IPC connected.");
       mpv.socket = sock;
       mpv.buf = "";
@@ -550,6 +535,10 @@ function connectMpvIpc(pipeName) {
           if (!line.trim()) continue;
           try {
             const msg = JSON.parse(line);
+            const pending = mpv.pendingEpisode;
+            if (pending && msg.event === "start-file") pending.started = true;
+            if (pending?.started && msg.event === "file-loaded") pending.finish(true);
+            if (pending?.started && msg.event === "end-file") pending.finish(false);
             if (msg.request_id && mpv.pending.has(msg.request_id)) {
               const fn = mpv.pending.get(msg.request_id);
               mpv.pending.delete(msg.request_id);
@@ -558,17 +547,7 @@ function connectMpvIpc(pipeName) {
           } catch {}
         }
       });
-      const b = getTargetBounds();
-      mpvSend(["set_property", "geometry", `${b.width}x${b.height}+${b.x}+${b.y}`]);
-      if (isPlayerFullscreen) mpvSend(["set_property", "fullscreen", "yes"]);
       applySubStyleToMpv(desktopPrefs.subStyle);
-      syncOverlayBounds();
-      if (hudWin && !hudWin.isDestroyed()) {
-        hudWin.setAlwaysOnTop(true, "screen-saver");
-        hudWin.moveTop();
-        hudWin.show();
-        hudWin.focus();
-      }
       startMpvPolling();
       if (mpv.meta) {
         autoLoadPreferredSubtitle(mpv.meta);
@@ -621,11 +600,22 @@ function mapMpvTracks(tracks) {
 }
 
 async function refreshMpvTracks() {
+  const state = mpv.state;
   const tracks = await mpvGetProp("track-list");
   if (Array.isArray(tracks)) {
-    mpv.state.tracks = mapMpvTracks(tracks);
+    state.tracks = mapMpvTracks(tracks);
   }
-  return mpv.state.tracks;
+  return state.tracks;
+}
+
+function preloadNextEpisode() {
+  if (mpv.preloaded || !mpv.meta?.hasNext || mpv.state.paused || !mpv.state.duration) return;
+  const { position, duration } = mpv.state;
+  const lead = Math.min(90, Math.max(15, duration / 5));
+  const outro = mpv.meta.skipIntervals?.find(iv => ["outro", "mixed-ed", "movie-credits"].includes(iv.type));
+  if (position + lead < Math.min(duration, outro?.start ?? duration)) return;
+  mpv.preloaded = true;
+  mainWin.webContents.send("anivio:player-event", { type: "preload-next", sessionId: mpv.meta.sessionId });
 }
 
 function startMpvPolling() {
@@ -634,7 +624,8 @@ function startMpvPolling() {
   mpv.lastAid = undefined;
   mpv.lastSid = undefined;
   mpv.pollTimer = setInterval(async () => {
-    if (!mpv.socket || mpv.socket.destroyed) return;
+    if (!mpv.socket || mpv.socket.destroyed || mpv.pendingEpisode) return;
+    const session = mpv.meta;
     const [pos, dur, paused, vol, muted, speed, idle, aid, sid, subDelay, subScale] = await Promise.all([
       mpvGetProp("time-pos"),
       mpvGetProp("duration"),
@@ -649,6 +640,7 @@ function startMpvPolling() {
       mpvGetProp("sub-scale"),
     ]);
 
+    if (mpv.meta !== session || mpv.pendingEpisode) return;
     const needTracks =
       mpv.trackPollTick === 0 ||
       mpv.trackPollTick % 6 === 0 ||
@@ -661,6 +653,7 @@ function startMpvPolling() {
 
     if (needTracks) {
       await refreshMpvTracks();
+      if (mpv.meta !== session || mpv.pendingEpisode) return;
     }
 
     if (typeof pos === "number") mpv.state.position = pos;
@@ -679,6 +672,7 @@ function startMpvPolling() {
       hudWin.webContents.send("hud:state", mpv.state);
     }
 
+    preloadNextEpisode();
     if (mpv.meta && mpv.state.position > 0 && Math.abs(mpv.state.position - mpv.lastSyncedPos) >= 5) {
       pushProgress(false);
     }
@@ -689,16 +683,22 @@ function pushProgress(force = false) {
   if (!mpv.meta) return;
   const posMs = Math.max(0, Math.floor((mpv.state.position || 0) * 1000));
   const durMs = Math.max(0, Math.floor((mpv.state.duration || 0) * 1000));
+  if (posMs < 1000) return;
   if (!force && Math.abs(mpv.state.position - mpv.lastSyncedPos) < 4) return;
   mpv.lastSyncedPos = mpv.state.position;
 
   postJson("/api/progress", {
     mediaKey: mpv.meta.mediaKey,
     parentMetaId: mpv.meta.parentMetaId || "",
+    parentMetaType: mpv.meta.parentMetaType,
+    videoId: mpv.meta.videoId,
+    season: mpv.meta.season,
+    streamSource: mpv.meta.streamSource,
     anilistId: mpv.meta.anilistId || null,
     title: mpv.meta.title || "",
     poster: mpv.meta.poster || "",
     episode: mpv.meta.episode || 1,
+    totalEpisodes: mpv.meta.totalEpisodes,
     episodeTitle: mpv.meta.episodeTitle || "",
     positionMs: posMs,
     durationMs: durMs,
@@ -722,8 +722,11 @@ function pushProgress(force = false) {
 }
 
 async function closeEmbeddedPlayer(notifyMain = true) {
+  const wasFocused = [mainWin, videoWin, hudWin].some(win => win && !win.isDestroyed() && win.isFocused());
   clearInterval(mpv.pollTimer);
   mpv.pollTimer = null;
+  mpv.pipe = null;
+  mpv.pendingEpisode?.finish(false);
   if (mpv.meta) pushProgress(true);
   if (mpv.socket) { try { mpv.socket.destroy(); } catch {} mpv.socket = null; }
   mpv.pending.clear();
@@ -731,10 +734,11 @@ async function closeEmbeddedPlayer(notifyMain = true) {
     try { mpv.proc.kill(); } catch {}
     mpv.proc = null;
   }
-  if (hudWin && !hudWin.isDestroyed()) { hudWin.close(); hudWin = null; }
-  const wasFs = isPlayerFullscreen || (mainWin && !mainWin.isDestroyed() && mainWin.isFullScreen());
-  isPlayerFullscreen = false;
-  if (notifyMain && wasFs && mainWin && !mainWin.isDestroyed()) {
+  if (hudWin && !hudWin.isDestroyed()) hudWin.destroy();
+  hudWin = null;
+  if (videoWin && !videoWin.isDestroyed()) videoWin.destroy();
+  videoWin = null;
+  if (notifyMain && mainWin && !mainWin.isDestroyed() && mainWin.isFullScreen()) {
     // Always exit fullscreen cleanly when leaving an episode so the user is never stuck!
     mainWin.setFullScreen(false);
   }
@@ -745,11 +749,73 @@ async function closeEmbeddedPlayer(notifyMain = true) {
   mpv.addedExtTrackByUrl.clear();
   if (notifyMain && mainWin && !mainWin.isDestroyed()) {
     mainWin.webContents.send("anivio:player-event", { type: "closed", meta: lastMeta });
-    mainWin.focus();
+    if (wasFocused) mainWin.focus();
   }
 }
 
+function replaceEpisode(payload) {
+  if (mpv.meta?.sessionId !== payload.replaceSession || mpv.pendingEpisode || !mpv.socket) {
+    return { ok: false, error: "Player session changed" };
+  }
+  pushProgress(true);
+  const options = {
+    start: "0",
+    pause: "no",
+    aid: "auto",
+    sid: normSubLangCode(payload.preferredSubLang) === "off" ? "no" : "auto",
+    "sub-delay": "0",
+    "http-header-fields": Object.entries(payload.headers || {}).map(([key, value]) => `${key}: ${value}`).join(","),
+  };
+  return new Promise(resolve => {
+    const pending = {
+      started: false,
+      finish(ok) {
+        if (mpv.pendingEpisode !== pending) return;
+        clearTimeout(timeout);
+        mpv.pendingEpisode = null;
+        if (ok) {
+          initEpisode(payload, mpv.state.anime4kPreset, mpv.state.anime4kEnabled, mpv.state.speed);
+          initHud();
+          autoLoadPreferredSubtitle(payload);
+        }
+        resolve({ ok });
+      },
+    };
+    const timeout = setTimeout(() => pending.finish(false), 20000);
+    mpv.pendingEpisode = pending;
+    mpvSend(["loadfile", payload.streamUrl, "replace", -1, options]).then(response => {
+      if (response && response.error !== "success") pending.finish(false);
+    });
+  });
+}
+
+function initEpisode(payload, preset, anime4kEnabled, speed) {
+  mpv.meta = payload;
+  mpv.nextRequested = false;
+  mpv.preloaded = false;
+  mpv.lastSyncedPos = -1;
+  mpv.watchedReported = false;
+  mpv.addedExtTrackByUrl.clear();
+  mpv.state = {
+    position: Number(payload.startSeconds || 0),
+    duration: 0,
+    paused: false,
+    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
+    preferredSubLang: payload.preferredSubLang || "eng",
+    volume: desktopPrefs.volume,
+    muted: desktopPrefs.muted,
+    speed,
+    buffering: true,
+    aid: null,
+    sid: null,
+    tracks: [],
+    anime4kEnabled,
+    anime4kPreset: preset,
+  };
+}
+
 async function openEmbeddedPlayer(payload) {
+  if (payload.replaceSession != null) return replaceEpisode(payload);
   await closeEmbeddedPlayer(false);
   if (!mainWin || mainWin.isDestroyed()) return { ok: false, error: "No window" };
 
@@ -758,26 +824,36 @@ async function openEmbeddedPlayer(payload) {
     const mergedStyle = { ...DEFAULT_SUB_STYLE, ...payload.subStyle };
     desktopPrefs = saveDesktopPrefs({ subStyle: mergedStyle });
   }
-  const startFs = mainWin.isFullScreen();
-  isPlayerFullscreen = startFs;
-  const bounds = getTargetBounds();
+  // A transparent native host keeps Chromium's background from covering MPV.
+  videoWin = new BaseWindow({
+    parent: mainWin,
+    ...mainWin.getContentBounds(),
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    show: false,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+  });
+  videoWin.on("focus", focusHud);
+  const handle = videoWin.getNativeWindowHandle();
+  const hostId = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE();
   const pipeName = `\\\\.\\pipe\\anivio-desktop-mpv-${crypto.randomBytes(4).toString("hex")}`;
   const mpvBin = findMpvBinary();
   const preset = String(payload.preset || "ULTRA").toUpperCase();
   const a4kOn = Boolean(payload.anime4kEnabled);
   const st = desktopPrefs.subStyle || DEFAULT_SUB_STYLE;
 
-  // Native borderless MPV window WITHOUT --ontop so transparent screen-saver HUD stays strictly above it!
+  // MPV fills the host's client area and follows its native fullscreen transitions.
   const args = [
-    "--no-border",
+    `--wid=${hostId}`,
     "--force-window=immediate",
-    `--geometry=${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`,
     "--hwdec=auto-safe",
     "--profile=high-quality",
     "--keep-open=yes",
     "--osc=no",
     "--osd-level=0",
-    "--autofit-larger=100%x100%",
     `--volume=${desktopPrefs.volume}`,
     `--mute=${desktopPrefs.muted ? "yes" : "no"}`,
     ...Object.entries(subStyleMpvProps(st)).map(([k, v]) => `--${k}=${v}`),
@@ -806,50 +882,27 @@ async function openEmbeddedPlayer(payload) {
     const shaders = resolveShaderPaths(preset);
     if (shaders.length) args.push(`--glsl-shaders=${shaders.join(";")}`);
   }
-  if (startFs) {
-    args.push("--fullscreen");
-  }
   args.push(payload.streamUrl);
 
   logLine(`Launching MPV: ${mpvBin} (${preset}, a4k=${a4kOn}, vol=${desktopPrefs.volume}, mute=${desktopPrefs.muted})`);
 
-  mpv.meta = payload;
   mpv.pipe = pipeName;
-  mpv.lastSyncedPos = -1;
-  mpv.watchedReported = false;
-  mpv.state = {
-    position: Number(payload.startSeconds || 0),
-    duration: 0,
-    paused: false,
-    preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
-    preferredSubLang: payload.preferredSubLang || "eng",
-    volume: desktopPrefs.volume,
-    muted: desktopPrefs.muted,
-    speed: Number(payload.playbackSpeed || 1),
-    buffering: true,
-    aid: null,
-    sid: null,
-    tracks: [],
-    anime4kEnabled: a4kOn,
-    anime4kPreset: preset,
-  };
+  initEpisode(payload, preset, a4kOn, Number(payload.playbackSpeed || 1));
 
-  mpv.proc = spawn(mpvBin, args, { windowsHide: false, stdio: "ignore" });
-  mpv.proc.on("exit", (code) => {
+  const proc = spawn(mpvBin, args, { windowsHide: false, stdio: "ignore" });
+  mpv.proc = proc;
+  proc.on("exit", (code) => {
     logLine(`MPV exited with code ${code}`);
-    if (mpv.proc) closeEmbeddedPlayer(true);
+    if (mpv.proc === proc) closeEmbeddedPlayer(true);
   });
 
-  // Pure frameless transparent HUD overlay (NO titleBarStyle so zero "Anivio Player HUD" bar on Windows!)
-  hudWin = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
+  // An owned window stays above its player and goes behind other apps with it.
+  const hud = new BrowserWindow({
+    parent: videoWin,
+    ...mainWin.getContentBounds(),
     frame: false,
     fullscreenable: false,
     transparent: true,
-    alwaysOnTop: true,
     backgroundColor: "#00000000",
     show: false,
     skipTaskbar: true,
@@ -862,22 +915,28 @@ async function openEmbeddedPlayer(payload) {
       nodeIntegration: false,
     },
   });
-  hudWin.webContents.on("before-input-event", (event, input) => {
-    if (input.type === "keyDown" && input.key === "F11") {
-      event.preventDefault();
-      setPlayerFullscreen(!isPlayerFullscreen);
-    }
+  hudWin = hud;
+  // Remove the native overlay from the desktop when another app takes focus.
+  hud.on("blur", () => {
+    if (!hud.isDestroyed() && hud.isVisible()) hud.hide();
   });
-  hudWin.setAlwaysOnTop(true, "screen-saver");
-  hudWin.moveTop();
-  await hudWin.loadFile(path.join(__dirname, "hud.html"));
+  await hud.loadFile(path.join(__dirname, "hud.html"));
+  if (hudWin !== hud || hud.isDestroyed()) return { ok: false, error: "Playback ended" };
 
+  initHud();
+  showPlayer();
+  connectMpvIpc(pipeName);
+  return { ok: true };
+}
+
+function initHud() {
+  const payload = mpv.meta;
   hudWin.webContents.send("hud:init", {
     title: payload.title || "Anivio",
     subtitle: payload.subtitle || "",
-    anime4kEnabled: a4kOn,
-    anime4kPreset: preset,
-    playbackSpeed: Number(payload.playbackSpeed || 1),
+    anime4kEnabled: mpv.state.anime4kEnabled,
+    anime4kPreset: mpv.state.anime4kPreset,
+    playbackSpeed: mpv.state.speed,
     preferredAudio: payload.preferredAudio || ["jpn", "ja", "eng"],
     preferredSubLang: payload.preferredSubLang || "eng",
     volume: desktopPrefs.volume,
@@ -890,29 +949,17 @@ async function openEmbeddedPlayer(payload) {
     autoSkipOutro: Boolean(payload.autoSkipOutro),
     autoSkipRecap: Boolean(payload.autoSkipRecap),
     autoSkipTypes: payload.autoSkipTypes || [],
-    skipShortcut: payload.skipShortcut || "off",
+    playerShortcuts: payload.playerShortcuts,
     showTimelineSegments: payload.showTimelineSegments !== false,
     showNextAtOutro: payload.showNextAtOutro !== false,
     nextEpisodeInfo: payload.nextEpisodeInfo || null,
     hasNext: Boolean(payload.hasNext),
   });
-  hudWin.show();
-  hudWin.moveTop();
-  hudWin.focus();
-  connectMpvIpc(pipeName);
+  hudWin.webContents.send("hud:state", mpv.state);
   // Prefetch MKV EBML Cues subtitle index in background so Auto Sync finishes in ~0.2s when clicked!
   if (payload.streamUrl) {
     postJson("/api/subs/prefetch", { streamUrl: payload.streamUrl, headers: payload.headers || {} });
   }
-  // Re-assert HUD above MPV once MPV finishes mapping its native window
-  setTimeout(() => {
-    if (hudWin && !hudWin.isDestroyed()) {
-      hudWin.setAlwaysOnTop(true, "screen-saver");
-      hudWin.moveTop();
-      hudWin.focus();
-    }
-  }, 600);
-  return { ok: true };
 }
 
 function createMainWindow() {
@@ -950,14 +997,7 @@ function createMainWindow() {
   });
 
   mainWin.webContents.on("before-input-event", (event, input) => {
-    if (input.type === "keyDown" && input.key === "F11") {
-      event.preventDefault();
-      if (hudWin && !hudWin.isDestroyed()) {
-        setPlayerFullscreen(!isPlayerFullscreen);
-      } else {
-        mainWin.setFullScreen(!mainWin.isFullScreen());
-      }
-    } else if (input.type === "keyDown" && input.key === "Escape" && (!hudWin || hudWin.isDestroyed()) && mainWin.isFullScreen()) {
+    if (input.type === "keyDown" && input.key === "Escape" && (!hudWin || hudWin.isDestroyed()) && mainWin.isFullScreen()) {
       event.preventDefault();
       mainWin.setFullScreen(false);
     }
@@ -967,10 +1007,13 @@ function createMainWindow() {
 
   mainWin.on("move", syncOverlayBounds);
   mainWin.on("resize", syncOverlayBounds);
-  mainWin.on("enter-full-screen", () => setTimeout(syncOverlayBounds, 60));
-  mainWin.on("leave-full-screen", () => setTimeout(syncOverlayBounds, 60));
-  mainWin.on("maximize", () => setTimeout(syncOverlayBounds, 60));
-  mainWin.on("unmaximize", () => setTimeout(syncOverlayBounds, 60));
+  mainWin.on("enter-full-screen", syncOverlayBounds);
+  mainWin.on("leave-full-screen", syncOverlayBounds);
+  mainWin.on("minimize", () => {
+    if (hudWin && !hudWin.isDestroyed()) hudWin.hide();
+  });
+  mainWin.on("restore", showPlayer);
+  mainWin.on("focus", focusHud);
   mainWin.on("closed", () => {
     closeEmbeddedPlayer(false);
     mainWin = null;
@@ -979,7 +1022,18 @@ function createMainWindow() {
 
 // IPC Handlers
 ipcMain.handle("anivio:play", async (_, payload) => openEmbeddedPlayer(payload));
-ipcMain.handle("anivio:close-player", async () => { await closeEmbeddedPlayer(true); return { ok: true }; });
+ipcMain.on("anivio:episode-data", (event, sessionId, data) => {
+  if (event.sender !== mainWin?.webContents || mpv.meta?.sessionId !== sessionId || !hudWin) return;
+  Object.assign(mpv.meta, data);
+  if ("nextEpisodeInfo" in data) mpv.meta.hasNext = Boolean(data.nextEpisodeInfo);
+  hudWin.webContents.send("hud:episode-data", data);
+  if (data.externalSubs) autoLoadPreferredSubtitle(mpv.meta);
+});
+ipcMain.handle("anivio:close-player", async (_, sessionId) => {
+  if (sessionId != null && sessionId !== mpv.meta?.sessionId) return { ok: false };
+  await closeEmbeddedPlayer(true);
+  return { ok: true };
+});
 ipcMain.handle("anivio:bring-to-front", () => {
   if (!mainWin || mainWin.isDestroyed()) return false;
   if (mainWin.isMinimized()) mainWin.restore();
@@ -987,13 +1041,7 @@ ipcMain.handle("anivio:bring-to-front", () => {
   mainWin.focus();
   return true;
 });
-ipcMain.handle("anivio:toggle-fullscreen", async () => {
-  if (!mainWin) return false;
-  if (hudWin && !hudWin.isDestroyed()) return setPlayerFullscreen(!isPlayerFullscreen);
-  const next = !mainWin.isFullScreen();
-  mainWin.setFullScreen(next);
-  return next;
-});
+ipcMain.handle("anivio:toggle-fullscreen", toggleFullscreen);
 
 ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
   switch (cmd) {
@@ -1004,16 +1052,20 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       await mpvSend(["seek", Number(args.seconds || 0), "absolute"]);
       break;
     case "seekBy":
-      await mpvSend(["seek", Number(args.seconds || 0), "relative"]);
+      await mpvSend(["seek", Number(args.seconds || 0), "relative+exact"]);
       break;
     case "setVolume": {
-      const vol = Math.max(0, Math.min(130, Math.round(Number(args.volume || 100))));
-      desktopPrefs = saveDesktopPrefs({ volume: vol, muted: vol === 0 ? true : false });
+      const value = args.delta != null ? mpv.state.volume + Number(args.delta) : Number(args.volume);
+      if (!Number.isFinite(value)) return { ok: false };
+      const vol = Math.max(0, Math.min(130, Math.round(value)));
+      const muted = vol === 0;
+      desktopPrefs = saveDesktopPrefs({ volume: vol, muted });
       mpv.state.volume = vol;
-      mpv.state.muted = desktopPrefs.muted;
+      mpv.state.muted = muted;
+      hudWin?.webContents.send("hud:state", mpv.state);
       await mpvSend(["set_property", "volume", vol]);
-      await mpvSend(["set_property", "mute", desktopPrefs.muted ? "yes" : "no"]);
-      break;
+      await mpvSend(["set_property", "mute", muted ? "yes" : "no"]);
+      return { ok: true, volume: vol };
     }
     case "toggleMute": {
       const nextMuted = !mpv.state.muted;
@@ -1170,25 +1222,12 @@ ipcMain.handle("hud:command", async (_, cmd, args = {}) => {
       break;
     }
     case "toggleFullscreen":
-      await setPlayerFullscreen(!isPlayerFullscreen);
-      break;
-    case "markWatched":
-      if (mpv.meta && mainWin && !mainWin.isDestroyed()) {
-        mainWin.webContents.send("anivio:player-event", {
-          type: "watched",
-          anilistId: mpv.meta.anilistId,
-          episode: mpv.meta.episode,
-          totalEpisodes: mpv.meta.totalEpisodes || 0,
-        });
-      }
+      toggleFullscreen();
       break;
     case "nextEpisode": {
-      const lastMeta = mpv.meta;
-      await closeEmbeddedPlayer(false);
-      if (mainWin && !mainWin.isDestroyed()) {
-        mainWin.webContents.send("anivio:player-event", { type: "next", meta: lastMeta });
-        mainWin.focus();
-      }
+      if (!mpv.meta?.hasNext || mpv.nextRequested) break;
+      mpv.nextRequested = true;
+      mainWin.webContents.send("anivio:player-event", { type: "next", sessionId: mpv.meta.sessionId });
       break;
     }
     case "close":

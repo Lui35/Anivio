@@ -1,3 +1,6 @@
+@import url("./scrollbars.css");
+@import url("./shortcut-indicator.css");
+
 /* Exact Anivio Mobile Palette Tokens (defaults to AppTheme.WHITE) */
 :root, body[data-theme="white"] {
   --bg: #0d0d0d;
@@ -62,6 +65,14 @@ body[data-amoled="true"] {
 }
 
 * { box-sizing: border-box; }
+
+.cw-card, .ep-card, .poster-card, #episodeMenu {
+  user-select: none;
+}
+
+.cw-card img, .ep-card img, .poster-card img {
+  -webkit-user-drag: none;
+}
 
 html, body {
   margin: 0;
@@ -187,9 +198,6 @@ code {
   padding-bottom: 120px;
   scroll-behavior: smooth;
 }
-
-.viewport::-webkit-scrollbar { width: 8px; }
-.viewport::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
 
 /* Floating Frosted Glass Pill Navigation Bar (EXACT mobile match) */
 .floating-nav {
@@ -828,14 +836,19 @@ code {
 
 .player-float-actions {
   position: absolute;
+  left: 26px;
   right: 26px;
   bottom: 92px;
   z-index: 105;
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
   align-items: flex-end;
   gap: 10px;
+  pointer-events: none;
 }
+
+.player-float-actions button { pointer-events: auto; }
+.player-float-actions .next-ep-btn { margin-left: auto; }
 
 .skip-btn,
 .next-ep-btn {
@@ -1331,6 +1344,34 @@ body[data-card-depth="true"] .ep-card {
 .nuvio-row.clickable { cursor: pointer; }
 .nuvio-row.clickable:hover { background: var(--card); }
 
+.shortcut-page { max-width: 860px; }
+.shortcut-page #resetShortcuts { margin-left: auto; }
+.shortcut-row { flex-wrap: wrap; }
+.shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.shortcut-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--outline-strong);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.shortcut-key kbd { font: inherit; font-weight: 600; }
+.shortcut-key span { color: var(--muted); }
+.shortcut-key:hover, .shortcut-key:focus-visible { background: var(--card-hover); }
+.shortcut-key:hover span { color: var(--text); }
+.shortcut-keys [data-recording] { border-color: var(--primary); color: var(--primary); }
+#shortcutStatus:empty { display: none; }
+
 .stats-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1528,6 +1569,14 @@ body[data-card-depth="true"] .ep-card {
   line-height: 1.6;
 }
 
+.episode-heading {
+  justify-content: space-between;
+}
+
+.episode-heading h3 {
+  margin: 0;
+}
+
 .episode-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -1548,6 +1597,46 @@ body[data-card-depth="true"] .ep-card {
 .ep-card:hover {
   transform: translateY(-2px);
   border-color: rgba(255,255,255,0.3);
+}
+
+.ep-card.ep-current {
+  border-color: var(--primary);
+}
+
+.ep-current .ep-num-badge {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+
+#episodeMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--outline-strong);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.55);
+}
+
+#episodeMenu button:not([hidden]) {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+#episodeMenu button:hover,
+#episodeMenu button:focus-visible {
+  background: var(--focus-bg);
 }
 
 .ep-thumb-wrap {

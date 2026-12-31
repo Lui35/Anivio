@@ -1116,7 +1116,8 @@ function revoke(id) {{
                     item = shared.get_progress_entry(media_key)
                     self._send_json(200, {"entry": item})
                 else:
-                    self._send_json(200, {"items": shared.get_progress_list()})
+                    limit = None if qs.get("history") == ["1"] else 80
+                    self._send_json(200, {"items": shared.get_progress_list(limit)})
                 return
 
             if path == "/api/settings":
@@ -1407,6 +1408,16 @@ function revoke(id) {{
                     return
                 res = shared.set_addons(incoming, mode=mode)
                 self._send_json(200, res)
+                return
+
+            if path == "/api/progress/watched":
+                if not self._require_auth_or_local():
+                    return
+                try:
+                    items = shared.mark_watched(payload.get("items") if isinstance(payload, dict) else None)
+                    self._send_json(200, {"items": items})
+                except (ValueError, TypeError) as exc:
+                    self._send_json(400, {"error": str(exc)})
                 return
 
             if path == "/api/progress":

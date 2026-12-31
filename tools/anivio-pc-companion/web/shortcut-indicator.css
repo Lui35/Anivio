@@ -1,0 +1,27 @@
+#shortcutIndicator {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 99px;
+  background: rgba(12, 12, 15, 0.88);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#shortcutIndicator.volume-indicator::after {
+  content: "";
+  width: 68px;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #fff var(--level), rgba(255, 255, 255, 0.25) var(--level));
+}

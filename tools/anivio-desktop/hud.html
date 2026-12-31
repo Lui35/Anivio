@@ -8,6 +8,7 @@
 </head>
 <body>
   <div class="hud" id="hud">
+    <div id="shortcutIndicator" class="hidden" role="status"></div>
     <div class="spinner-wrap" id="bufferWrap">
       <div class="spinner"></div>
     </div>
@@ -21,9 +22,6 @@
       <div class="top-actions">
         <button class="icon-pill a4k-pill" id="a4kToggleBtn" title="Toggle Anime4K On/Off (change preset in Settings)">✦ Anime4K</button>
         <button class="icon-pill" id="speedBtn" title="Playback Speed">1×</button>
-        <button class="icon-action" id="watchedBtn" title="Mark Watched">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-        </button>
         <button class="icon-action" id="closeBtn" title="Close (Esc)">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
@@ -35,7 +33,7 @@
       <button class="center-btn" id="back10" title="Back 10s (←)">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><text x="12" y="15.5" font-size="7" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text></svg>
       </button>
-      <button class="center-btn play-main" id="playBtn" title="Play / Pause (Space)">
+      <button class="center-btn play-main" id="playBtn" title="Play / Pause">
         <img id="playPauseIcon" src="icons/ic_player_pause.svg" alt="" />
       </button>
       <button class="center-btn" id="fwd10" title="Forward 10s (→)">
@@ -111,7 +109,7 @@
         </div>
         <div class="bottom-right">
           <button class="time-btn" id="timeTxt" title="Toggle Elapsed / Remaining">0:00 / 0:00</button>
-          <button class="icon-action" id="fsBtn" title="Fullscreen (F / F11)">
+          <button class="icon-action" id="fsBtn" title="Fullscreen">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
           </button>
         </div>
@@ -229,6 +227,8 @@
       </div>
     </div>
   </div>
+  <script src="../anivio-pc-companion/web/scrollbars.js"></script>
+  <script src="../anivio-pc-companion/web/shortcuts.js"></script>
   <script src="hud.js"></script>
 </body>
 </html>

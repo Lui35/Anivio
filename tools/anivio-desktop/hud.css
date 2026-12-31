@@ -1,3 +1,6 @@
+@import url("../anivio-pc-companion/web/scrollbars.css");
+@import url("../anivio-pc-companion/web/shortcut-indicator.css");
+
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100%;
@@ -13,6 +16,7 @@ html, body {
   background: rgba(0, 0, 0, 0.004);
 }
 .hud.idle { cursor: none; }
+.hud.inactive > * { visibility: hidden; }
 
 .chrome-top, .chrome-bottom, .center-controls {
   position: absolute;
@@ -84,7 +88,6 @@ html, body {
   gap: 12px;
   width: min(370px, calc(100vw - 48px));
   background: rgba(20, 20, 24, 0.92);
-  backdrop-filter: blur(22px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 18px;
   padding: 10px;
@@ -191,14 +194,20 @@ html, body {
 .vol.wide { width: 100%; }
 
 .float-actions {
-  position: absolute; right: 26px; bottom: 108px;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+  position: absolute; left: 26px; right: 26px; bottom: 108px;
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 10px;
+  z-index: 2;
+  pointer-events: none;
 }
+
+.float-actions button { pointer-events: auto; }
+.float-actions .next-ep-card { margin-left: auto; }
+.nec-play-btn:disabled { cursor: wait; }
 
 .skip-btn, .next-btn {
   display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid rgba(255,255,255,0.25); background: rgba(20,20,24,0.88);
-  backdrop-filter: blur(18px); color: #fff;
+  color: #fff;
   font-family: inherit; font-size: 14px; font-weight: 700;
   padding: 11px 20px; border-radius: 999px; cursor: pointer;
   box-shadow: 0 10px 28px rgba(0,0,0,0.55);
