@@ -101,15 +101,21 @@ internal fun parseAniZipEpisodeMap(response: JsonObject): Map<Pair<Int, Int>, In
     for ((key, value) in episodes) {
         val number = key.toIntOrNull()?.takeIf { it > 0 } ?: continue
         val obj = value as? JsonObject ?: continue
-        (obj["absoluteEpisodeNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
-            ?.let { absoluteEpisodes.putIfAbsent(it, number) }
+        val absolute = (obj["absoluteEpisodeNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+        if (absolute != null && absolute !in absoluteEpisodes) absoluteEpisodes[absolute] = number
         val season = (obj["seasonNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
         val episode = (obj["episodeNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
-        if (season != null && episode != null) mapped.putIfAbsent(season to episode, number)
+        if (season != null && episode != null) {
+            val key = season to episode
+            if (key !in mapped) mapped[key] = number
+        }
     }
     // Some catalogs expose an entire anime as season 1, while AniZip uses TVDB seasons.
     // Keep explicit TVDB mappings first, then support those flat absolute episode numbers.
-    for ((absolute, number) in absoluteEpisodes) mapped.putIfAbsent(1 to absolute, number)
+    for ((absolute, number) in absoluteEpisodes) {
+        val key = 1 to absolute
+        if (key !in mapped) mapped[key] = number
+    }
     return mapped
 }
 
