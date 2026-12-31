@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.22",
+          "buildVersion": "186",
+          "date": "2026-12-31T16:24:51Z",
+          "localizedDescription": "- 590b03b7 fix(ios): pause inactive playback and recover inline video @Lui35  \n- 13b27b7d fix(ios): use common map operations for filler lookup @Lui35  \n\nThis is an unsigned arm64 IPA for iPhone and iPad. The Anivio source URL for LiveContainer,\n\nAltStore, and SideStore is documented in the repository README.\n",
+          "downloadURL": "https://github.com/Lui35/Anivio/releases/download/v1.0.22/Anivio-1.0.22.ipa",
+          "size": 86335730,
+          "sha256": "4db1a8082d73383ee4f1a7ca60fd6c8a18b6ccfd8a44d1ef1e52edb63fb6d7ff",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.21",
           "buildVersion": "185",
           "date": "2026-12-31T15:51:52Z",
