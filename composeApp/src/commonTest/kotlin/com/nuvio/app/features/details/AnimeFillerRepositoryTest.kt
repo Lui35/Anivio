@@ -2,12 +2,45 @@ package com.nuvio.app.features.details
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class AnimeFillerRepositoryTest {
+    @Test
+    fun parsesArmMalIdsIgnoringNullAndDuplicates() {
+        val response = Json.parseToJsonElement(
+            """[{"myanimelist":20},{"myanimelist":null},{"other":1},{"myanimelist":20},{"myanimelist":7367},{"myanimelist":0}]""",
+        ).jsonArray
+
+        assertEquals(listOf(20, 7367), parseArmMalIds(response))
+    }
+
+    @Test
+    fun parsesAniZipSeasonEpisodeMappingsAndSkipsSpecials() {
+        val response = Json.parseToJsonElement(
+            """
+            {
+              "episodes": {
+                "1": {"seasonNumber": 1, "episodeNumber": 1, "episode": "1"},
+                "97": {"seasonNumber": 3, "episodeNumber": 14, "absoluteEpisodeNumber": 97, "episode": "97"},
+                "218": {"seasonNumber": 5, "episodeNumber": 39, "episode": "218"},
+                "S1": {"seasonNumber": 0, "episodeNumber": 1, "episode": "S1"},
+                "bad": {"seasonNumber": null, "episodeNumber": 2}
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        assertEquals(97, parseAniZipEpisodeMapping(response, season = 3, episode = 14))
+        assertEquals(97, parseAniZipEpisodeMapping(response, season = 1, episode = 97))
+        assertEquals(218, parseAniZipEpisodeMapping(response, season = 5, episode = 39))
+        assertNull(parseAniZipEpisodeMapping(response, season = 9, episode = 1))
+        assertNull(parseAniZipEpisodeMapping(response, season = 0, episode = 1))
+    }
+
     @Test
     fun retriesEmptyPagesAndStopsOnSuccess() = runTest {
         val page = mapOf(101 to AnimeEpisodeClassification(filler = true, recap = false))

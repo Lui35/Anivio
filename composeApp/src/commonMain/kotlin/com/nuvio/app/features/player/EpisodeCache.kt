@@ -30,6 +30,9 @@ internal object EpisodeCache {
         val count = when (group) {
             "series" -> 16
             "markers" -> 256
+            "filler" -> 256
+            "mapping" -> 128
+            "classification" -> 256
             else -> 128
         }
         return "v1-$group-${key.hashCode().mod(count)}"

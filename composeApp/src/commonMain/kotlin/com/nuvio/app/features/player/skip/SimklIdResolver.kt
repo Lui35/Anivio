@@ -6,11 +6,12 @@ import com.nuvio.app.features.simkl.SimklConfig
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 
 internal object SimklIdResolver {
 
@@ -60,16 +61,18 @@ internal object SimklIdResolver {
                     else -> emptySet()
                 }
                 results.firstOrNull { entry ->
-                    val t = entry.jsonObject["type"]?.jsonPrimitive?.content
+                    val t = (entry as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
                     t != null && t in expectedTypes
                 } ?: results[0]
             } else {
                 results[0]
             }
 
-            val simklId = matchedResult.jsonObject["ids"]?.jsonObject?.get("simkl")?.jsonPrimitive?.long ?: return null
+            val simklId = (matchedResult as? JsonObject)
+                ?.get("ids")?.let { it as? JsonObject }
+                ?.get("simkl")?.jsonPrimitive?.longOrNull ?: return null
 
-            val type = matchedResult.jsonObject["type"]?.jsonPrimitive?.content ?: "anime"
+            val type = matchedResult.jsonObject["type"]?.jsonPrimitive?.contentOrNull ?: "anime"
             val mediaType = when (type) {
                 "movie" -> "movies"
                 "show" -> "tv"
@@ -78,16 +81,16 @@ internal object SimklIdResolver {
 
             val detailsText = httpGetText("$SIMKL_API_BASE_URL/$mediaType/$simklId?extended=full&${commonParams()}")
             val details = json.parseToJsonElement(detailsText).jsonObject
-            val ids = details["ids"]?.jsonObject
+            val ids = details["ids"] as? JsonObject
 
             ResolvedIds(
                 simklId = simklId,
                 type = mediaType,
-                mal = ids?.get("mal")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                anilist = ids?.get("anilist")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                kitsu = ids?.get("kitsu")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                imdb = ids?.get("imdb")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                tvdbSeason = details["season"]?.jsonPrimitive?.int?.takeIf { it > 0 }
+                mal = ids?.get("mal")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                anilist = ids?.get("anilist")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                kitsu = ids?.get("kitsu")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                imdb = ids?.get("imdb")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                tvdbSeason = details["season"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
             ).also { idsCache[cacheKey] = it }
         } catch (_: Exception) {
             null
@@ -103,11 +106,11 @@ internal object SimklIdResolver {
             val episodes = json.parseToJsonElement(text).jsonArray
             val mapping = mutableListOf<EpisodeMapping>()
             for (ep in episodes) {
-                val obj = ep.jsonObject
-                val epNum = obj["episode"]?.jsonPrimitive?.int ?: continue
-                val tvdb = obj["tvdb"]?.jsonObject ?: continue
-                val tvdbSeason = tvdb["season"]?.jsonPrimitive?.int ?: continue
-                val tvdbEpisode = tvdb["episode"]?.jsonPrimitive?.int ?: continue
+                val obj = ep as? JsonObject ?: continue
+                val epNum = obj["episode"]?.jsonPrimitive?.intOrNull ?: continue
+                val tvdb = obj["tvdb"] as? JsonObject ?: continue
+                val tvdbSeason = tvdb["season"]?.jsonPrimitive?.intOrNull ?: continue
+                val tvdbEpisode = tvdb["episode"]?.jsonPrimitive?.intOrNull ?: continue
                 if (epNum > 0 && tvdbSeason > 0 && tvdbEpisode > 0) {
                     mapping.add(EpisodeMapping(epNum, tvdbSeason, tvdbEpisode))
                 }
@@ -165,9 +168,9 @@ internal object SimklIdResolver {
 
             val seasons = mutableListOf<AnimeSeasonEntry>()
             for (entry in seasonsArray) {
-                val obj = entry.jsonObject
-                val simklId = obj["simkl_id"]?.jsonPrimitive?.long?.takeIf { it > 0 } ?: continue
-                val mappedSeason = obj["tvdb_season"]?.jsonPrimitive?.int?.takeIf { it > 0 } ?: continue
+                val obj = entry as? JsonObject ?: continue
+                val simklId = obj["simkl_id"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 } ?: continue
+                val mappedSeason = obj["tvdb_season"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: continue
                 seasons.add(AnimeSeasonEntry(simklId, mappedSeason))
             }
             animeSeasonCache[cacheKey] = seasons
@@ -184,16 +187,16 @@ internal object SimklIdResolver {
         return try {
             val text = httpGetText("$SIMKL_API_BASE_URL/$type/$simklId?extended=full&${commonParams()}")
             val details = json.parseToJsonElement(text).jsonObject
-            val ids = details["ids"]?.jsonObject
+            val ids = details["ids"] as? JsonObject
 
             ResolvedIds(
                 simklId = simklId,
                 type = type,
-                mal = ids?.get("mal")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                anilist = ids?.get("anilist")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                kitsu = ids?.get("kitsu")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                imdb = ids?.get("imdb")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                tvdbSeason = details["season"]?.jsonPrimitive?.int?.takeIf { it > 0 }
+                mal = ids?.get("mal")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                anilist = ids?.get("anilist")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                kitsu = ids?.get("kitsu")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                imdb = ids?.get("imdb")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                tvdbSeason = details["season"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
             ).also { idsCache[cacheKey] = it }
         } catch (_: Exception) {
             null

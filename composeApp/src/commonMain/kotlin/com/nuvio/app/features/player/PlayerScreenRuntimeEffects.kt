@@ -868,6 +868,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
     LaunchedEffect(
         playerMetaVideos,
+        playerMeta,
+        contentType,
         shuffleSettings,
         profileId,
         parentMetaId,
@@ -999,24 +1001,51 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     AnimeFillerRepository.lookup(parentMetaId, page, cacheOnly = offline)
                 }
                 pageMap[directNumber]
-            } else if (!offline && imdbId != null && candidate.season != null && candidate.episode != null) {
+            } else if (candidate.season != null && candidate.episode != null) {
                 val candSeason = candidate.season
                 val candEp = candidate.episode
-                val simklIds = simklIdsBySeason.getOrPut(candSeason) {
-                    SimklIdResolver.resolveIdsForImdbEpisode(imdbId, candSeason, candEp)
-                }
-                val malId = simklIds?.mal?.toIntOrNull()
-                if (malId != null) {
-                    val mappedEp = simklEpisodeMappingById.getOrPut(simklIds.simklId) {
-                        SimklIdResolver.getEpisodeMapping(simklIds.simklId, simklIds.type)
-                    }.firstOrNull {
-                        it.tvdbSeason == candSeason && it.tvdbEpisode == candEp
-                    }?.animeEpisode ?: candEp
-                    val page = animeEpisodePage(mappedEp)
-                    val pageMap = malPages.getOrPut(malId to page) {
-                        AnimeFillerRepository.lookupByMalId(malId, page)
+                val resolvedTarget = if (!offline && imdbId != null) {
+                    val simklIds = simklIdsBySeason.getOrPut(candSeason) {
+                        SimklIdResolver.resolveIdsForImdbEpisode(imdbId, candSeason, candEp)
                     }
-                    pageMap[mappedEp]?.also { EpisodeCache.write(classificationKey, it) }
+                    val simklMalId = simklIds?.mal?.toIntOrNull()
+                    if (simklMalId != null) {
+                        val mappedEp = simklEpisodeMappingById.getOrPut(simklIds.simklId) {
+                            SimklIdResolver.getEpisodeMapping(simklIds.simklId, simklIds.type)
+                        }.firstOrNull {
+                            it.tvdbSeason == candSeason && it.tvdbEpisode == candEp
+                        }?.animeEpisode ?: if (candSeason == 1) candEp else null
+                        mappedEp?.let {
+                            com.nuvio.app.features.details.MalEpisodeTarget(simklMalId, it)
+                        }
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                } ?: AnimeFillerRepository.resolveMalEpisodeForParent(
+                    parentId = parentMetaId,
+                    season = candSeason,
+                    episode = candEp,
+                    cacheOnly = offline,
+                ) ?: if (imdbId != null) {
+                    AnimeFillerRepository.resolveMalEpisodeForImdb(
+                        imdbId = imdbId,
+                        season = candSeason,
+                        episode = candEp,
+                        cacheOnly = offline,
+                    )
+                } else {
+                    null
+                }
+                if (resolvedTarget != null) {
+                    val page = animeEpisodePage(resolvedTarget.episode)
+                    val pageMap = malPages.getOrPut(resolvedTarget.malId to page) {
+                        AnimeFillerRepository.lookupByMalId(resolvedTarget.malId, page, cacheOnly = offline)
+                    }
+                    pageMap[resolvedTarget.episode]?.also {
+                        EpisodeCache.write(classificationKey, it)
+                    }
                 } else null
             } else null
 

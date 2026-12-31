@@ -82,9 +82,45 @@ internal suspend fun retryFillerLookup(
     return emptyMap()
 }
 
+@kotlinx.serialization.Serializable
+internal data class MalEpisodeTarget(
+    val malId: Int,
+    val episode: Int,
+)
+
+internal fun parseArmMalIds(response: JsonArray): List<Int> =
+    response.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        (obj["myanimelist"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+    }.distinct()
+
+internal fun parseAniZipEpisodeMap(response: JsonObject): Map<Pair<Int, Int>, Int> {
+    val episodes = response["episodes"] as? JsonObject ?: return emptyMap()
+    val mapped = mutableMapOf<Pair<Int, Int>, Int>()
+    val absoluteEpisodes = mutableMapOf<Int, Int>()
+    for ((key, value) in episodes) {
+        val number = key.toIntOrNull()?.takeIf { it > 0 } ?: continue
+        val obj = value as? JsonObject ?: continue
+        (obj["absoluteEpisodeNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+            ?.let { absoluteEpisodes.putIfAbsent(it, number) }
+        val season = (obj["seasonNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+        val episode = (obj["episodeNumber"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+        if (season != null && episode != null) mapped.putIfAbsent(season to episode, number)
+    }
+    // Some catalogs expose an entire anime as season 1, while AniZip uses TVDB seasons.
+    // Keep explicit TVDB mappings first, then support those flat absolute episode numbers.
+    for ((absolute, number) in absoluteEpisodes) mapped.putIfAbsent(1 to absolute, number)
+    return mapped
+}
+
+internal fun parseAniZipEpisodeMapping(response: JsonObject, season: Int, episode: Int): Int? =
+    parseAniZipEpisodeMap(response)[season to episode]
+
 internal object AnimeFillerRepository {
     private val lock = Mutex()
     private val mappedIds = mutableMapOf<String, Int>()
+    private val armMalIds = mutableMapOf<String, List<Int>>()
+    private val aniZipEpisodeMaps = mutableMapOf<Int, Map<Pair<Int, Int>, Int>>()
     private val pages = linkedMapOf<Pair<String, Int>, CachedPage>()
 
     private data class CachedPage(
@@ -98,38 +134,137 @@ internal object AnimeFillerRepository {
         return retryFillerLookup { lookupOnce(parentId, page, false) }
     }
 
-    private suspend fun lookupOnce(parentId: String, page: Int, cacheOnly: Boolean) = lock.withLock {
+    suspend fun resolveMalEpisodeForParent(
+        parentId: String,
+        season: Int,
+        episode: Int,
+        cacheOnly: Boolean = false,
+    ): MalEpisodeTarget? {
+        if (season <= 0 || episode <= 0) return null
+        if (parentId.substringBefore(':').lowercase() !in setOf("mal", "kitsu", "anilist", "anidb")) return null
+        return lock.withLock {
+            val malId = resolveMalIdLocked(parentId, cacheOnly) ?: return@withLock null
+            val episodeMap = loadAniZipEpisodeMapLocked(malId, cacheOnly)
+            val mappedEp = episodeMap[season to episode] ?: return@withLock null
+            MalEpisodeTarget(malId = malId, episode = mappedEp)
+        }
+    }
+
+    suspend fun resolveMalEpisodeForImdb(
+        imdbId: String,
+        season: Int,
+        episode: Int,
+        cacheOnly: Boolean = false,
+    ): MalEpisodeTarget? {
+        if (!imdbId.startsWith("tt") || season <= 0 || episode <= 0) return null
+        val targetCacheKey = "mapping:imdb:$imdbId:$season:$episode"
+        EpisodeCache.read<MalEpisodeTarget>(targetCacheKey, EpisodeCache.FALLBACK)?.let { return it }
+        if (cacheOnly) return null
+        val resolved = lock.withLock {
+            val malIds = loadArmMalIdsLocked(imdbId)
+            for (malId in malIds) {
+                val episodeMap = loadAniZipEpisodeMapLocked(malId, cacheOnly = false)
+                val mappedEp = episodeMap[season to episode]
+                if (mappedEp != null) {
+                    return@withLock MalEpisodeTarget(malId = malId, episode = mappedEp)
+                }
+            }
+            // Single-entry IMDb anime where api.ani.zip omits season/episode numbering
+            if (malIds.size == 1 && season == 1) {
+                return@withLock MalEpisodeTarget(malId = malIds.first(), episode = episode)
+            }
+            null
+        }
+        if (resolved != null) EpisodeCache.write(targetCacheKey, resolved)
+        return resolved
+    }
+
+    private suspend fun loadArmMalIdsLocked(imdbId: String): List<Int> {
+        armMalIds[imdbId]?.let { return it }
+        val diskKey = "mapping:arm:$imdbId"
+        EpisodeCache.read<List<Int>>(diskKey, EpisodeCache.FALLBACK)?.let {
+            if (armMalIds.size >= 64) armMalIds.clear()
+            armMalIds[imdbId] = it
+            return it
+        }
+        val fetched = try {
+            val response = getJsonElement("https://arm.haglund.dev/api/v2/imdb?id=$imdbId&include=myanimelist")
+            (response as? JsonArray)?.let(::parseArmMalIds).orEmpty()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (fetched.isNotEmpty()) {
+            if (armMalIds.size >= 64) armMalIds.clear()
+            armMalIds[imdbId] = fetched
+            EpisodeCache.write(diskKey, fetched)
+        }
+        return fetched
+    }
+
+    private suspend fun loadAniZipEpisodeMapLocked(malId: Int, cacheOnly: Boolean): Map<Pair<Int, Int>, Int> {
+        aniZipEpisodeMaps[malId]?.let { return it }
+        if (cacheOnly) return emptyMap()
+        val fetched = try {
+            val response = getObject("https://api.ani.zip/mappings?mal_id=$malId")
+            parseAniZipEpisodeMap(response)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        if (fetched.isNotEmpty()) {
+            if (aniZipEpisodeMaps.size >= 32) aniZipEpisodeMaps.clear()
+            aniZipEpisodeMaps[malId] = fetched
+        }
+        return fetched
+    }
+
+    private suspend fun resolveMalIdLocked(parentId: String, cacheOnly: Boolean): Int? {
         val provider = parentId.substringBefore(':').lowercase()
         val animeId = parentId.substringAfter(':').toIntOrNull()?.takeIf { it > 0 }
-            ?: return@withLock emptyMap()
-
-        val malId = if (provider == "mal") animeId else mappedIds[parentId] ?: run {
-            val mappingKey = "mapping:$parentId"
-            EpisodeCache.read<Int>(mappingKey, EpisodeCache.FALLBACK)?.let { return@run it }
-            if (cacheOnly) return@withLock emptyMap()
-            try {
-                val mapping = getObject("https://api.ani.zip/mappings?${provider}_id=$animeId")
-                val ids = mapping["mappings"] as? JsonObject
-                val id = (ids?.get("mal_id") as? JsonPrimitive)?.intOrNull
-                    ?.takeIf { it > 0 }
-                if (id != null) {
-                    if (mappedIds.size >= 64) mappedIds.clear()
-                    mappedIds[parentId] = id
-                    EpisodeCache.write(mappingKey, id)
-                }
-                id
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
+            ?: return null
+        if (provider == "mal") return animeId
+        mappedIds[parentId]?.let { return it }
+        val mappingKey = "mapping:$parentId"
+        EpisodeCache.read<Int>(mappingKey, EpisodeCache.FALLBACK)?.let {
+            if (mappedIds.size >= 64) mappedIds.clear()
+            mappedIds[parentId] = it
+            return it
+        }
+        if (cacheOnly) return null
+        return try {
+            val mapping = getObject("https://api.ani.zip/mappings?${provider}_id=$animeId")
+            val ids = mapping["mappings"] as? JsonObject
+            val id = (ids?.get("mal_id") as? JsonPrimitive)?.intOrNull
+                ?.takeIf { it > 0 }
+            if (id != null) {
+                if (mappedIds.size >= 64) mappedIds.clear()
+                mappedIds[parentId] = id
+                EpisodeCache.write(mappingKey, id)
             }
-        } ?: return@withLock emptyMap()
+            id
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
 
+    private suspend fun lookupOnce(parentId: String, page: Int, cacheOnly: Boolean) = lock.withLock {
+        val malId = resolveMalIdLocked(parentId, cacheOnly) ?: return@withLock emptyMap()
         lookupByMalIdLocked(malId, page, cacheOnly)
     }
 
-    suspend fun lookupByMalId(malId: Int, page: Int): Map<Int, AnimeEpisodeClassification> =
-        if (malId <= 0) emptyMap() else retryFillerLookup {
+    suspend fun lookupByMalId(
+        malId: Int,
+        page: Int,
+        cacheOnly: Boolean = false,
+    ): Map<Int, AnimeEpisodeClassification> =
+        if (malId <= 0) emptyMap()
+        else if (cacheOnly || isNetworkOffline()) lock.withLock { lookupByMalIdLocked(malId = malId, page = page, cacheOnly = true) }
+        else retryFillerLookup {
             lock.withLock { lookupByMalIdLocked(malId = malId, page = page) }
         }
 
@@ -172,10 +307,13 @@ internal object AnimeFillerRepository {
             }
     }
 
-    private suspend fun getObject(url: String): JsonObject =
+    private suspend fun getJsonElement(url: String): kotlinx.serialization.json.JsonElement? =
         withTimeoutOrNull(5_000L) {
             Json.parseToJsonElement(
                 httpGetTextWithHeaders(url, mapOf("Accept" to "application/json", "User-Agent" to "Anivio")),
-            ) as JsonObject
-        } ?: JsonObject(emptyMap())
+            )
+        }
+
+    private suspend fun getObject(url: String): JsonObject =
+        getJsonElement(url) as? JsonObject ?: JsonObject(emptyMap())
 }
